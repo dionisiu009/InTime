@@ -6,7 +6,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# Node / Frontend
+# Node / Фронтенд
 node_modules/
 dist/
 build/
@@ -15,18 +15,18 @@ build/
 # Rust / Tauri
 target/
 
-# Environment & Secrets
+# Оточення та секрети
 .env
 .env.*
 *.pem
 *.key
 
-# Databases & Local Data
+# Бази даних та локальні файли
 *.db
 *.sqlite
 *.sqlite3
 
-# Logs & OS / Editor temp files
+# Логи та тимчасові файли
 *.log
 .DS_Store
 Thumbs.db
