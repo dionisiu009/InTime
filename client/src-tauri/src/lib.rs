@@ -1,21 +1,27 @@
 pub mod commands;
-pub mod domain;
-pub mod graph;
-pub mod privacy;
-pub mod scheduler;
-pub mod storage;
 
-use std::sync::{Arc, RwLock};
-use graph::knowledge::KnowledgeGraph;
+use std::sync::{Arc, Mutex, RwLock};
+use intime_scheduler::domain::UserProfile;
+use intime_scheduler::graph::KnowledgeGraph;
+use intime_scheduler::storage::LocalStorage;
 
 pub struct AppState {
+    pub user_id: String,
+    pub db: Mutex<LocalStorage>,
     pub graph: Arc<RwLock<KnowledgeGraph>>,
+    pub profile: RwLock<UserProfile>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let storage = LocalStorage::open("intime_local.sqlite3")
+        .expect("Не вдалося ініціалізувати локальну БД SQLite");
+
     let state = AppState {
+        user_id: "local-default-user".to_string(),
+        db: Mutex::new(storage),
         graph: Arc::new(RwLock::new(KnowledgeGraph::new())),
+        profile: RwLock::new(UserProfile::default()),
     };
 
     tauri::Builder::default()
