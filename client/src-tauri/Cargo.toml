@@ -1,0 +1,24 @@
+[package]
+name = "intime-client"
+version = "0.1.0"
+description = "Нативне Local-First ядро системи планування InTime"
+edition = "2021"
+
+[lib]
+name = "intime_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0", features = [] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.41", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+petgraph = "0.6"
+rayon = "1.10"
+uuid = { version = "1.11", features = ["v7", "serde"] }
+thiserror = "2.0"
+regex = "1.11"
