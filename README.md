@@ -18,3 +18,5 @@
 
 - **Нативний клієнт (90% обчислень локально, повне офлайн-ядро):** Tauri 2.0 (Rust), Svelte 5 + TypeScript + Tailwind CSS (`shadcn-svelte`), SQLite (SQLCipher), `petgraph`, `Pixi.js` (WebGL), `Tiptap`.
 - **Сервер синхронізації та AI-шлюз:** Python (FastAPI), PostgreSQL, синхронізація через журнал операцій (oplog/CRDT), маршрутизація запитів до LLM (`llama.cpp` або зовнішні API з попередньою анонімізацією).
+
+test
