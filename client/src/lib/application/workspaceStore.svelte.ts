@@ -269,6 +269,17 @@ class WorkspaceStore {
     }
   }
 
+  reorderTabs(draggedId: string, targetId: string): void {
+    if (draggedId === targetId) return;
+    const next = [...this.tabs];
+    const fromIdx = next.findIndex((t) => t.id === draggedId);
+    const toIdx = next.findIndex((t) => t.id === targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    this.tabs = next;
+  }
+
   async goBack(): Promise<void> {
     if (!this.canGoBack) return;
     this.historyIndex -= 1;

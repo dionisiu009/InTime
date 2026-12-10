@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { flip } from 'svelte/animate';
   import type { CardViewMode } from '$lib/domain/types';
   import { appStore } from '$lib/application/appStore.svelte';
   import { graphSettingsStore } from '$lib/application/graphSettingsStore.svelte';
@@ -15,6 +17,21 @@
   const isGraphTool = $derived(
     activeTab.target.kind === 'tool' && activeTab.target.toolId === 'graph',
   );
+
+  const projectBreadcrumbs = $derived.by(() => {
+    if (!activeProject?.parentProjectId) return [];
+    const chain = [];
+    const visited = new Set<string>([activeProject.id]);
+    let curParentId: string | null = activeProject.parentProjectId;
+    while (curParentId && !visited.has(curParentId)) {
+      visited.add(curParentId);
+      const p = workspaceStore.projects.find((item) => item.id === curParentId);
+      if (!p) break;
+      chain.unshift(p);
+      curParentId = p.parentProjectId;
+    }
+    return chain;
+  });
 
   function handleTabTitleClick() {
     actionMenuOpen = false;
@@ -81,6 +98,86 @@
       defaultProjectId: activeProject?.id ?? null,
     };
   }
+
+  // Desktop tab drag-to-reorder state
+  let tabRowEl: HTMLDivElement | undefined = $state();
+  let draggingTabId = $state<string | null>(null);
+  let pendingTabId: string | null = null;
+  let dragStartX = 0;
+  let lastPointerX = 0;
+  let suppressTabClick = false;
+
+  function cleanupTabDragListeners() {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('pointermove', onTabPointerMove);
+    window.removeEventListener('pointerup', onTabPointerUp);
+    window.removeEventListener('pointercancel', onTabPointerUp);
+  }
+
+  function onTabPointerMove(e: PointerEvent) {
+    if (!pendingTabId) return;
+    const dx = e.clientX - lastPointerX;
+    lastPointerX = e.clientX;
+
+    if (!draggingTabId) {
+      if (Math.abs(e.clientX - dragStartX) < 5) return;
+      draggingTabId = pendingTabId;
+      suppressTabClick = true;
+      if (workspaceStore.activeTabId !== draggingTabId) {
+        void workspaceStore.switchTab(draggingTabId);
+      }
+    }
+
+    if (!tabRowEl || !draggingTabId) return;
+    const currentIdx = workspaceStore.tabs.findIndex((t) => t.id === draggingTabId);
+    if (currentIdx < 0) return;
+
+    const children = tabRowEl.querySelectorAll<HTMLElement>('[data-tab-id]');
+    for (const el of children) {
+      const targetId = el.dataset.tabId;
+      if (!targetId || targetId === draggingTabId) continue;
+      const targetIdx = workspaceStore.tabs.findIndex((t) => t.id === targetId);
+      if (targetIdx < 0) continue;
+
+      const rect = el.getBoundingClientRect();
+      const mid = rect.left + rect.width * 0.5;
+      if (targetIdx > currentIdx && dx >= 0 && e.clientX >= mid) {
+        workspaceStore.reorderTabs(draggingTabId, targetId);
+        break;
+      }
+      if (targetIdx < currentIdx && dx <= 0 && e.clientX <= mid) {
+        workspaceStore.reorderTabs(draggingTabId, targetId);
+        break;
+      }
+    }
+  }
+
+  function onTabPointerUp() {
+    cleanupTabDragListeners();
+    pendingTabId = null;
+    draggingTabId = null;
+    if (suppressTabClick) {
+      setTimeout(() => {
+        suppressTabClick = false;
+      }, 0);
+    }
+  }
+
+  function startTabPointerDrag(e: PointerEvent, tabId: string) {
+    if (e.button !== 0 || workspaceStore.tabs.length <= 1) return;
+    cleanupTabDragListeners();
+    pendingTabId = tabId;
+    dragStartX = e.clientX;
+    lastPointerX = e.clientX;
+    suppressTabClick = false;
+    window.addEventListener('pointermove', onTabPointerMove);
+    window.addEventListener('pointerup', onTabPointerUp);
+    window.addEventListener('pointercancel', onTabPointerUp);
+  }
+
+  onDestroy(() => {
+    cleanupTabDragListeners();
+  });
 </script>
 
 {#if tabMenuOpen || actionMenuOpen}
@@ -89,80 +186,203 @@
   <div class="fixed inset-0 z-20" onclick={closeAllMenus}></div>
 {/if}
 
-<header class="relative z-30 h-13 px-3 bg-[var(--bg-base)] flex items-center justify-between gap-2 shrink-0 select-none">
-  <div class="flex items-center gap-2 min-w-0">
-    <!-- Left Space / Tab icon button -->
-    <button
-      type="button"
-      onclick={() => (appStore.showSpaceDrawer = !appStore.showSpaceDrawer)}
-      aria-label={i18n.t('nav.space')}
-      class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-card)] transition-colors"
-    >
-      {#if workspaceStore.resolveTabIcon(activeTab)}
-        <AppIcon
-          name={workspaceStore.resolveTabIcon(activeTab)}
-          size={18}
-          color={workspaceStore.resolveTabColor(activeTab) ?? 'var(--accent)'}
-        />
+<header class="relative z-30 px-3 bg-[var(--bg-base)] flex flex-col shrink-0 select-none">
+  <div class="h-13 flex items-center justify-between gap-2">
+    {#if appStore.isDesktop}
+      {#if workspaceStore.isSelectionMode}
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-headline text-[17px] font-semibold text-[var(--accent)] tabular-nums truncate">
+            {i18n.t('common.selected_count', { count: workspaceStore.selectedIds.length })}
+          </span>
+          <button
+            type="button"
+            onclick={() => workspaceStore.clearSelection()}
+            class="text-xs px-2 py-0.5 rounded-full bg-[var(--surface-card)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+          >
+            {i18n.t('common.clear_selection')}
+          </button>
+        </div>
       {:else}
-        <UI_ICONS.Menu size={20} class="text-[var(--text-primary)]" />
-      {/if}
-    </button>
+        <div
+          bind:this={tabRowEl}
+          role="tablist"
+          aria-label={i18n.t('nav.new_tab')}
+          class="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar py-1 {draggingTabId ? 'cursor-grabbing' : ''}"
+        >
+          {#each workspaceStore.tabs as tab (tab.id)}
+            {@const isActive = tab.id === workspaceStore.activeTabId}
+            {@const isDragging = tab.id === draggingTabId}
+            {@const tabIcon = workspaceStore.resolveTabIcon(tab)}
+            {@const tabColor = workspaceStore.resolveTabColor(tab) ?? '#FF7A00'}
+            {@const tabTitle = workspaceStore.resolveTabTitle(tab)}
+            <div
+              role="presentation"
+              data-tab-id={tab.id}
+              animate:flip={{ duration: 150 }}
+              onpointerdown={(e) => startTabPointerDrag(e, tab.id)}
+              class="group relative inline-flex items-center rounded-[12px] transition-colors shrink-0 border {isDragging
+                ? 'z-10 scale-[1.03] bg-[var(--accent-tint)] border-[var(--accent)] text-[var(--accent)] cursor-grabbing'
+                : isActive
+                  ? 'bg-[var(--accent-tint)] border-[var(--accent)]/40 text-[var(--accent)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card)]/60'}"
+            >
+              <button
+                role="tab"
+                aria-selected={isActive}
+                type="button"
+                onclick={() => {
+                  if (suppressTabClick) return;
+                  workspaceStore.switchTab(tab.id);
+                }}
+                onauxclick={(e) => {
+                  if (e.button === 1 && workspaceStore.tabs.length > 1) {
+                    e.preventDefault();
+                    workspaceStore.closeTab(tab.id);
+                  }
+                }}
+                class="inline-flex items-center gap-2 py-1.5 pl-2.5 {workspaceStore.tabs.length > 1
+                  ? 'pr-1.5'
+                  : 'pr-3'} text-left min-w-0 {draggingTabId ? 'cursor-grabbing' : 'cursor-pointer'}"
+              >
+                {#if tabIcon}
+                  <span
+                    class="inline-flex h-5 w-5 items-center justify-center rounded-[6px] shrink-0"
+                    style="background-color: color-mix(in srgb, {tabColor} 18%, #000); color: {tabColor};"
+                  >
+                    <AppIcon name={tabIcon} size={13} color={tabColor} />
+                  </span>
+                {/if}
+                <span class="text-[13px] truncate max-w-[168px] {isActive ? 'font-medium' : ''}">
+                  {tabTitle}
+                </span>
+              </button>
+              {#if workspaceStore.tabs.length > 1}
+                <button
+                  type="button"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    workspaceStore.closeTab(tab.id);
+                  }}
+                  aria-label={i18n.t('common.close')}
+                  class="mr-1.5 h-4 w-4 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-opacity {isActive
+                    ? 'opacity-70 hover:opacity-100 hover:bg-black/25'
+                    : 'opacity-0 group-hover:opacity-75 hover:!opacity-100 hover:bg-white/10'}"
+                >
+                  ×
+                </button>
+              {/if}
+            </div>
+          {/each}
 
-    <!-- TabTitle directly on #000000 (no card bg/border) OR Selection count -->
-    {#if workspaceStore.isSelectionMode}
+          <button
+            type="button"
+            onclick={() => workspaceStore.openNewTab()}
+            aria-label={i18n.t('nav.new_tab')}
+            title={i18n.t('nav.new_tab')}
+            class="inline-flex h-8 w-8 items-center justify-center rounded-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+          >
+            <UI_ICONS.Plus size={16} />
+          </button>
+        </div>
+      {/if}
+    {:else}
       <div class="flex items-center gap-2 min-w-0">
-        <span class="font-headline text-[17px] font-semibold text-[var(--accent)] tabular-nums truncate">
-          {i18n.t('common.selected_count', { count: workspaceStore.selectedIds.length })}
-        </span>
+        <!-- Left Space / Tab icon button -->
         <button
           type="button"
-          onclick={() => workspaceStore.clearSelection()}
-          class="text-xs px-2 py-0.5 rounded-full bg-[var(--surface-card)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+          onclick={() => (appStore.showSpaceDrawer = !appStore.showSpaceDrawer)}
+          aria-label={i18n.t('nav.space')}
+          class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-card)] transition-colors"
         >
-          {i18n.t('common.clear_selection')}
+          {#if workspaceStore.resolveTabIcon(activeTab)}
+            <AppIcon
+              name={workspaceStore.resolveTabIcon(activeTab)}
+              size={18}
+              color={workspaceStore.resolveTabColor(activeTab) ?? 'var(--accent)'}
+            />
+          {:else}
+            <UI_ICONS.Menu size={20} class="text-[var(--text-primary)]" />
+          {/if}
         </button>
+
+        <!-- TabTitle directly on #000000 (no card bg/border) OR Selection count -->
+        {#if workspaceStore.isSelectionMode}
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-headline text-[17px] font-semibold text-[var(--accent)] tabular-nums truncate">
+              {i18n.t('common.selected_count', { count: workspaceStore.selectedIds.length })}
+            </span>
+            <button
+              type="button"
+              onclick={() => workspaceStore.clearSelection()}
+              class="text-xs px-2 py-0.5 rounded-full bg-[var(--surface-card)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+            >
+              {i18n.t('common.clear_selection')}
+            </button>
+          </div>
+        {:else}
+          <button
+            type="button"
+            onclick={handleTabTitleClick}
+            class="inline-flex items-center gap-1.5 min-w-0 py-1 px-1 rounded-lg hover:opacity-85 transition-opacity"
+          >
+            <span class="font-headline text-[18px] font-semibold text-[var(--text-primary)] truncate">
+              {workspaceStore.resolveTabTitle(activeTab)}
+            </span>
+            <UI_ICONS.ChevronDown size={15} class="text-[var(--text-secondary)] shrink-0" />
+          </button>
+        {/if}
       </div>
-    {:else}
+    {/if}
+
+    <!-- Right Controls: Inbox toggle (always on mobile; on desktop when collapsed) + Overflow menu -->
+    <div class="flex items-center gap-1 shrink-0">
+      {#if !appStore.isDesktop || !appStore.showRightDrawer}
+        <button
+          type="button"
+          onclick={() => (appStore.showRightDrawer = !appStore.showRightDrawer)}
+          aria-label={i18n.t('nav.inbox')}
+          class="inline-flex h-9 px-2.5 items-center gap-1.5 rounded-full text-xs font-medium border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card)] transition-colors"
+        >
+          <UI_ICONS.Inbox size={15} class={appStore.showRightDrawer ? 'text-[var(--accent)]' : ''} />
+          <span class="hidden sm:inline">{i18n.t('nav.inbox')}</span>
+          {#if workspaceStore.inboxObjects.length > 0}
+            <span class="font-mono-num text-[11px] text-[var(--accent)]">
+              {workspaceStore.inboxObjects.length}
+            </span>
+          {/if}
+        </button>
+      {/if}
+
       <button
         type="button"
-        onclick={handleTabTitleClick}
-        class="inline-flex items-center gap-1.5 min-w-0 py-1 px-1 rounded-lg hover:opacity-85 transition-opacity"
+        onclick={handleActionMenuClick}
+        aria-label="Actions"
+        class="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--surface-card)] transition-colors"
       >
-        <span class="font-headline text-[18px] font-semibold text-[var(--text-primary)] truncate">
-          {workspaceStore.resolveTabTitle(activeTab)}
-        </span>
-        <UI_ICONS.ChevronDown size={15} class="text-[var(--text-secondary)] shrink-0" />
+        <UI_ICONS.MoreVertical size={19} />
       </button>
-    {/if}
+    </div>
   </div>
 
-  <!-- Right Controls: quick Space/Inbox toggle on desktop + Overflow menu -->
-  <div class="flex items-center gap-1 shrink-0">
-    <button
-      type="button"
-      onclick={() => (appStore.showRightDrawer = !appStore.showRightDrawer)}
-      aria-label={i18n.t('nav.inbox')}
-      class="inline-flex h-9 px-2.5 items-center gap-1.5 rounded-full text-xs font-medium border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card)] transition-colors"
-    >
-      <UI_ICONS.Inbox size={15} class={appStore.showRightDrawer ? 'text-[var(--accent)]' : ''} />
-      <span class="hidden sm:inline">{i18n.t('nav.inbox')}</span>
-      {#if workspaceStore.inboxObjects.length > 0}
-        <span class="font-mono-num text-[11px] text-[var(--accent)]">
-          {workspaceStore.inboxObjects.length}
-        </span>
-      {/if}
-    </button>
-
-    <button
-      type="button"
-      onclick={handleActionMenuClick}
-      aria-label="Actions"
-      class="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--surface-card)] transition-colors"
-    >
-      <UI_ICONS.MoreVertical size={19} />
-    </button>
-  </div>
+  <!-- Desktop Breadcrumbs for nested child projects -->
+  {#if appStore.isDesktop && !workspaceStore.isSelectionMode && activeProject && projectBreadcrumbs.length > 0}
+    <nav aria-label="Breadcrumbs" class="flex items-center gap-1.5 px-1 pb-2 pt-0.5 text-xs overflow-x-auto no-scrollbar">
+      {#each projectBreadcrumbs as crumb (crumb.id)}
+        <button
+          type="button"
+          onclick={() => workspaceStore.navigateTo({ kind: 'project', projectId: crumb.id })}
+          class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors truncate shrink-0"
+        >
+          {crumb.title}
+        </button>
+        <UI_ICONS.ChevronRight size={13} class="text-[var(--text-secondary)] shrink-0" />
+      {/each}
+      <span class="font-medium text-[var(--accent)] truncate shrink-0">
+        {activeProject.title}
+      </span>
+    </nav>
+  {/if}
 
   <!-- TabTitle Popover anchored OVER the trigger (top-1.5, #202020) -->
   {#if tabMenuOpen}

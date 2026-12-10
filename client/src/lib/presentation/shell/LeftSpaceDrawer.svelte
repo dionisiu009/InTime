@@ -42,8 +42,8 @@
     return JSON.stringify(workspaceStore.activeTab?.target) === JSON.stringify(target);
   }
 
-  function selectTarget(target: TabTarget) {
-    workspaceStore.navigateTo(target, false);
+  function selectTarget(target: TabTarget, openInNewTab = false) {
+    workspaceStore.navigateTo(target, openInNewTab);
     if (!appStore.isDesktop) {
       appStore.showSpaceDrawer = false;
     }
@@ -166,7 +166,13 @@
                 type="button"
                 draggable="true"
                 ondragstart={(e) => startPinDrag(e, 'project', proj.id, proj.title, proj.color ?? '#FF7A00')}
-                onclick={() => selectTarget(target)}
+                onclick={(e) => selectTarget(target, e.ctrlKey || e.metaKey)}
+                onauxclick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    selectTarget(target, true);
+                  }
+                }}
                 ondragover={(e) => {
                   e.preventDefault();
                   dragOverProjectId = proj.id;
@@ -226,7 +232,13 @@
                 type="button"
                 draggable="true"
                 ondragstart={(e) => startPinDrag(e, 'object_type', ot, i18n.t(`type.${ot}`), col)}
-                onclick={() => selectTarget(target)}
+                onclick={(e) => selectTarget(target, e.ctrlKey || e.metaKey)}
+                onauxclick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    selectTarget(target, true);
+                  }
+                }}
                 class="w-full flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 md:py-1.5 text-left text-[15px] md:text-[13.5px] transition-colors {active
                   ? 'bg-[var(--surface-card)] text-[var(--accent)]'
                   : 'text-[var(--text-primary)] hover:bg-[var(--surface-card)]/60'}"
@@ -271,7 +283,13 @@
                 type="button"
                 draggable="true"
                 ondragstart={(e) => startPinDrag(e, 'tool', toolId, i18n.t(`tool.${toolId}`), cfg.color)}
-                onclick={() => selectTarget(target)}
+                onclick={(e) => selectTarget(target, e.ctrlKey || e.metaKey)}
+                onauxclick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    selectTarget(target, true);
+                  }
+                }}
                 class="w-full flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 md:py-1.5 text-left text-[15px] md:text-[13.5px] transition-colors {active
                   ? 'bg-[var(--surface-card)] text-[var(--accent)]'
                   : toolId === 'trash'
@@ -317,7 +335,13 @@
                 type="button"
                 draggable="true"
                 ondragstart={(e) => startPinDrag(e, 'collection', col.id, col.name, col.color ?? '#38BDF8')}
-                onclick={() => selectTarget(target)}
+                onclick={(e) => selectTarget(target, e.ctrlKey || e.metaKey)}
+                onauxclick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    selectTarget(target, true);
+                  }
+                }}
                 class="w-full flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 md:py-1.5 text-left text-[15px] md:text-[13.5px] transition-colors {active
                   ? 'bg-[var(--surface-card)] text-[var(--accent)]'
                   : 'text-[var(--text-primary)] hover:bg-[var(--surface-card)]/60'}"
@@ -361,7 +385,13 @@
                 type="button"
                 draggable="true"
                 ondragstart={(e) => startPinDrag(e, 'tag', tag.id, `#${tag.name}`, tag.color ?? '#A78BFA')}
-                onclick={() => selectTarget(target)}
+                onclick={(e) => selectTarget(target, e.ctrlKey || e.metaKey)}
+                onauxclick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    selectTarget(target, true);
+                  }
+                }}
                 class="w-full flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 md:py-1.5 text-left text-[15px] md:text-[13.5px] transition-colors {active
                   ? 'bg-[var(--surface-card)] text-[var(--accent)]'
                   : 'text-[var(--text-primary)] hover:bg-[var(--surface-card)]/60'}"
@@ -381,7 +411,13 @@
                   type="button"
                   draggable="true"
                   ondragstart={(e) => startPinDrag(e, 'tag', subtag.id, `#${subtag.name}`, subtag.color ?? '#FF7A00')}
-                  onclick={() => selectTarget(stTarget)}
+                  onclick={(e) => selectTarget(stTarget, e.ctrlKey || e.metaKey)}
+                  onauxclick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      selectTarget(stTarget, true);
+                    }
+                  }}
                   class="w-full flex items-center gap-2 rounded-[10px] pl-8 pr-2.5 py-1.5 md:py-1 text-left text-[14px] md:text-[12.5px] transition-colors {stActive
                     ? 'bg-[var(--surface-card)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"

@@ -56,25 +56,48 @@
       : FALLBACK_BOTTOM_BAR,
   );
 
-  function openPinned(item: PinnedItemDto) {
+  const searchSlotActive = $derived(
+    workspaceStore.activeTab?.target.kind === 'tool' &&
+      workspaceStore.activeTab.target.toolId === 'search',
+  );
+  const searchToolConfig = $derived(workspaceStore.getToolConfig('search'));
+
+  const desktopPinnedItems = $derived.by(() => {
+    const bottomKeys = new Set(bottomSlots.map((s) => `${s.entityType}:${s.entityId}`));
+    return workspaceStore.pinnedItems.filter(
+      (item) =>
+        !bottomKeys.has(`${item.entityType}:${item.entityId}`) &&
+        !(item.entityType === 'tool' && item.entityId === 'search'),
+    );
+  });
+
+  function openPinned(item: PinnedItemDto, openInNewTab = false) {
     appStore.showPinnedSheet = false;
-    appStore.showSpaceDrawer = false;
+    if (!appStore.isDesktop) {
+      appStore.showSpaceDrawer = false;
+    }
     if (item.entityType === 'tool') {
-      workspaceStore.navigateTo({
-        kind: 'tool',
-        toolId: item.entityId as ToolId,
-      });
+      workspaceStore.navigateTo(
+        {
+          kind: 'tool',
+          toolId: item.entityId as ToolId,
+        },
+        openInNewTab,
+      );
     } else if (item.entityType === 'object_type') {
-      workspaceStore.navigateTo({
-        kind: 'object_type',
-        objectType: item.entityId as ObjectType,
-      });
+      workspaceStore.navigateTo(
+        {
+          kind: 'object_type',
+          objectType: item.entityId as ObjectType,
+        },
+        openInNewTab,
+      );
     } else if (item.entityType === 'project') {
-      workspaceStore.navigateTo({ kind: 'project', projectId: item.entityId });
+      workspaceStore.navigateTo({ kind: 'project', projectId: item.entityId }, openInNewTab);
     } else if (item.entityType === 'tag') {
-      workspaceStore.navigateTo({ kind: 'tag', tagId: item.entityId });
+      workspaceStore.navigateTo({ kind: 'tag', tagId: item.entityId }, openInNewTab);
     } else if (item.entityType === 'collection') {
-      workspaceStore.navigateTo({ kind: 'collection', collectionId: item.entityId });
+      workspaceStore.navigateTo({ kind: 'collection', collectionId: item.entityId }, openInNewTab);
     } else if (item.entityType === 'object') {
       workspaceStore.openObjectEditor(item.entityId);
     }
@@ -119,6 +142,13 @@
   function handlePinDragOver(e: DragEvent) {
     e.preventDefault();
     pinDropActive = true;
+  }
+
+  function handleRailDragLeave(e: DragEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (!next || !(e.currentTarget as HTMLElement).contains(next)) {
+      pinDropActive = false;
+    }
   }
 
   async function handlePinDrop(e: DragEvent) {
@@ -242,59 +272,152 @@
 </script>
 
 {#if appStore.isDesktop}
-  <!-- Desktop / Tablet Permanent Vertical Pinned Rail (60px, #000000) -->
+  <!-- Desktop / Tablet Permanent Vertical Pinned Rail (56px, #000000, borderless icons, left+right accent glow on drag) -->
   <nav
     aria-label={i18n.t('nav.pinned')}
     ondragover={handlePinDragOver}
-    ondragleave={() => (pinDropActive = false)}
+    ondragleave={handleRailDragLeave}
     ondrop={handlePinDrop}
-    class="w-[60px] h-full bg-[var(--bg-base)] border-r flex flex-col items-center py-3 gap-2 shrink-0 select-none overflow-y-auto transition-colors {pinDropActive
-      ? 'border-[var(--accent)] bg-[var(--accent-tint)]/20'
-      : 'border-[var(--border-default)]'}"
+    style={pinDropActive
+      ? 'background-color: color-mix(in srgb, var(--accent) 14%, #000); border-color: color-mix(in srgb, var(--accent) 52%, #000);'
+      : 'background-color: var(--bg-base); border-color: var(--border-default);'}
+    class="relative w-[56px] h-full flex flex-col items-center justify-between py-3 shrink-0 select-none transition-colors {appStore.showSpaceDrawer
+      ? '-ml-px'
+      : ''} {pinDropActive ? 'z-20 border-l border-r' : appStore.showSpaceDrawer ? 'border-l border-r' : 'border-r'}"
   >
-    {#each workspaceStore.pinnedItems as item (item.id)}
-      {@const active = isPinnedActive(item)}
-      {@const col = pinnedColor(item)}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="relative group rounded-[14px] transition-all {dragOverPinnedId === item.id ? 'ring-2 ring-[var(--accent)] scale-105' : ''}"
-        ondragover={(e) => {
-          e.preventDefault();
-          dragOverPinnedId = item.id;
-        }}
-        ondragleave={() => (dragOverPinnedId = null)}
-        ondrop={(e) => handleDropOnPinnedItem(e, item)}
+    <div class="w-full flex-1 min-h-0 flex flex-col items-center gap-1.5 overflow-y-auto px-1.5 no-scrollbar">
+      <!-- Toggle Left Space Sidebar -->
+      <button
+        type="button"
+        onclick={() => (appStore.showSpaceDrawer = !appStore.showSpaceDrawer)}
+        aria-label={i18n.t('nav.space')}
+        title={i18n.t('nav.space')}
+        class="h-10 w-10 rounded-[12px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--text-primary)] transition-colors shrink-0"
       >
+        {#if appStore.showSpaceDrawer}
+          <UI_ICONS.PanelLeftClose size={19} />
+        {:else}
+          <UI_ICONS.PanelLeftOpen size={19} />
+        {/if}
+      </button>
+
+      <div class="w-6 border-t border-[var(--border-default)] my-0.5 shrink-0"></div>
+
+      <!-- 4 Primary Navigation Slots (swappable with Pinned & Drawer) -->
+      {#each bottomSlots as slot, idx (slot.id + '-' + idx)}
+        {@const active = isPinnedActive(slot)}
+        {@const col = pinnedColor(slot)}
         <button
           type="button"
           draggable="true"
-          ondragstart={(e) => handlePinnedItemDragStart(e, item)}
-          onclick={() => openPinned(item)}
-          oncontextmenu={(e) => {
+          ondragstart={(e) => handleBottomSlotDragStart(e, idx, slot)}
+          ondragover={(e) => {
             e.preventDefault();
-            workspaceStore.unpinEntity(item.entityType, item.entityId);
+            pinDropActive = true;
+            dragOverBottomSlot = idx;
           }}
-          title={pinnedLabel(item)}
-          class="h-11 w-11 rounded-[14px] flex items-center justify-center transition-all {active
-            ? 'ring-2 ring-[var(--accent)]'
-            : 'hover:brightness-115'}"
-          style="background-color: color-mix(in srgb, {col} 18%, #000); color: {col};"
-        >
-          <AppIcon name={pinnedIcon(item)} size={21} color={col} />
-        </button>
-        <button
-          type="button"
-          onclick={(e) => {
-            e.stopPropagation();
-            workspaceStore.unpinEntity(item.entityType, item.entityId);
+          ondragleave={() => (dragOverBottomSlot = null)}
+          ondrop={(e) => handleDropOnBottomSlot(e, idx)}
+          onclick={(e) => openPinned(slot, e.ctrlKey || e.metaKey)}
+          onauxclick={(e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+              openPinned(slot, true);
+            }
           }}
-          aria-label={i18n.t('nav.unpin')}
-          class="hidden group-hover:flex absolute -top-1 -right-1 h-4 w-4 rounded-full bg-[var(--surface-popover)] border border-[var(--border-default)] text-[10px] text-[var(--text-secondary)] hover:text-white items-center justify-center"
+          title={pinnedLabel(slot)}
+          style={active
+            ? `background-color: color-mix(in srgb, ${col} 18%, #000); color: ${col};`
+            : undefined}
+          class="h-10 w-10 rounded-[12px] inline-flex items-center justify-center transition-colors shrink-0 {dragOverBottomSlot === idx
+            ? 'ring-2 ring-[var(--accent)] scale-105'
+            : ''} {active
+            ? ''
+            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--text-primary)]'}"
         >
-          ×
+          <AppIcon name={pinnedIcon(slot)} size={19} color={active ? col : undefined} />
         </button>
-      </div>
-    {/each}
+      {/each}
+
+      {#if desktopPinnedItems.length > 0}
+        <div class="w-6 border-t border-[var(--border-default)] my-0.5 shrink-0"></div>
+
+        {#each desktopPinnedItems as item (item.id)}
+          {@const active = isPinnedActive(item)}
+          {@const col = pinnedColor(item)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="relative group rounded-[12px] transition-transform shrink-0 {dragOverPinnedId === item.id ? 'ring-2 ring-[var(--accent)] scale-105' : ''}"
+            ondragover={(e) => {
+              e.preventDefault();
+              pinDropActive = true;
+              dragOverPinnedId = item.id;
+            }}
+            ondragleave={() => (dragOverPinnedId = null)}
+            ondrop={(e) => handleDropOnPinnedItem(e, item)}
+          >
+            <button
+              type="button"
+              draggable="true"
+              ondragstart={(e) => handlePinnedItemDragStart(e, item)}
+              onclick={(e) => openPinned(item, e.ctrlKey || e.metaKey)}
+              onauxclick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  openPinned(item, true);
+                }
+              }}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                workspaceStore.unpinEntity(item.entityType, item.entityId);
+              }}
+              title={pinnedLabel(item)}
+              style={active
+                ? `background-color: color-mix(in srgb, ${col} 18%, #000); color: ${col};`
+                : undefined}
+              class="h-10 w-10 rounded-[12px] flex items-center justify-center transition-colors {active
+                ? ''
+                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--text-primary)]'}"
+            >
+              <AppIcon name={pinnedIcon(item)} size={19} color={active ? col : undefined} />
+            </button>
+            <button
+              type="button"
+              onclick={(e) => {
+                e.stopPropagation();
+                workspaceStore.unpinEntity(item.entityType, item.entityId);
+              }}
+              aria-label={i18n.t('nav.unpin')}
+              class="hidden group-hover:flex absolute -top-1 -right-1 h-4 w-4 rounded-full bg-[var(--surface-popover)] border border-[var(--border-default)] text-[10px] text-[var(--text-secondary)] hover:text-white items-center justify-center"
+            >
+              ×
+            </button>
+          </div>
+        {/each}
+      {/if}
+    </div>
+
+    <!-- Bottom Anchored Search -->
+    <button
+      type="button"
+      onclick={(e) => workspaceStore.navigateTo({ kind: 'tool', toolId: 'search' }, e.ctrlKey || e.metaKey)}
+      onauxclick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          workspaceStore.navigateTo({ kind: 'tool', toolId: 'search' }, true);
+        }
+      }}
+      aria-label={i18n.t('tool.search')}
+      title={i18n.t('tool.search')}
+      style={searchSlotActive
+        ? `background-color: color-mix(in srgb, ${searchToolConfig.color} 18%, #000); color: ${searchToolConfig.color};`
+        : undefined}
+      class="mt-2 h-10 w-10 rounded-[12px] inline-flex items-center justify-center transition-colors shrink-0 {searchSlotActive
+        ? ''
+        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--text-primary)]'}"
+    >
+      <UI_ICONS.Search size={19} />
+    </button>
   </nav>
 {:else}
   <!-- Mobile Pinned Slide-Up Sheet: flush with bottom bar (no seam), 5-col swappable free grid, DB colors -->
