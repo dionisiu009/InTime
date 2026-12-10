@@ -1,1 +1,167 @@
 @import "tailwindcss";
+
+:root {
+  --bg-base: #000000;
+  --surface-card: #181818;
+  --surface-card-hover: #1C1C1C;
+  --surface-popover: #202020;
+  --surface-popover-alt: #242424;
+  --border-default: #2A2A2A;
+  --border-cut: #666666;
+  --accent: #FF7A00;
+  --accent-tint: color-mix(in srgb, var(--accent) 16%, #000000);
+  --on-accent: #000000;
+  --status-error: #EF4444;
+  --status-error-tint: #2D1414;
+  --status-error-text: #F87171;
+  --text-primary: #F5F5F5;
+  --text-secondary: #8E8E93;
+
+  --cat-green: #6BD968;
+  --cat-green-tint: #182A16;
+  --cat-blue: #4B8BFF;
+  --cat-blue-tint: #142238;
+  --cat-purple: #A78BFA;
+  --cat-purple-tint: #231830;
+  --cat-yellow: #F5B731;
+  --cat-yellow-tint: #2B220B;
+  --cat-teal: #38BDF8;
+  --cat-teal-tint: #0F2633;
+
+  --font-headline: "Wix Madefor Display", system-ui, -apple-system, sans-serif;
+  --font-body: "Radio Canada Big", system-ui, -apple-system, sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.font-headline {
+  font-family: var(--font-headline);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* AMOLED Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A2A2A;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #404040;
+}
+
+/* Broken + Selected alternating orange/red dashed border */
+.border-broken-selected {
+  background-image:
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--status-error) 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, var(--status-error) 8px 16px),
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--status-error) 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, var(--status-error) 8px 16px);
+  background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%;
+  background-position: 0 0, 100% 0, 0 100%, 0 0;
+  background-repeat: no-repeat;
+}
+
+/* Long-press snake border animation */
+@keyframes snake-trace {
+  from {
+    stroke-dashoffset: 1000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.snake-rect {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: snake-trace 350ms linear forwards;
+}
+
+/* Confetti burst animation for completing tasks */
+@keyframes confetti-pop {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 20px), var(--ty, -28px)) scale(0.4) rotate(220deg);
+  }
+}
+
+.confetti-particle {
+  animation: confetti-pop 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Bottom sheet slide-up animation */
+@keyframes sheet-slide-up {
+  from {
+    opacity: 0.4;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Centered modal pop-in animation */
+@keyframes modal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-pop {
+  animation: modal-pop 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Prevent unintended WebView/browser blue focus rings on clicked controls */
+button:focus,
+input:focus,
+textarea:focus,
+[role="button"]:focus {
+  outline: none;
+}

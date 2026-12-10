@@ -1,11 +1,7 @@
-[workspace]
-members = [".", "crates/intime_scheduler"]
-resolver = "2"
-
 [package]
 name = "intime-client"
 version = "0.1.0"
-description = "Нативне Local-First ядро системи планування InTime"
+description = "InTime Local-First native client (Tauri 2.0)"
 edition = "2021"
 
 [lib]
@@ -20,4 +16,5 @@ tauri = { version = "2.0", features = [] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 uuid = { version = "1.11", features = ["v7", "serde"] }
-intime_scheduler = { path = "crates/intime_scheduler" }
+intime_core = { path = "../../crates/intime_core" }
+intime_scheduler = { path = "../../crates/intime_scheduler" }

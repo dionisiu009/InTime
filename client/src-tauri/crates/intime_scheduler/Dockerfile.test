@@ -1,7 +1,0 @@
-FROM rust:slim
-WORKDIR /work
-COPY Cargo.toml ./
-COPY src ./src
-COPY tests ./tests
-RUN cargo test -- --nocapture
-

@@ -1,56 +1,76 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use intime_core::{
+    AppError, AppErrorCode, PomodoroStatsDto, ScheduleResultDto, ScheduleSlotDto,
+};
+use intime_scheduler::scheduler::csp::{solve_daily_schedule, SchedulerConfig};
+use intime_scheduler::scheduler::drift::replan_remaining_day;
+use intime_scheduler::scheduler::energy::calibrate_k_err;
+use intime_scheduler::storage::now_unix_ts;
 use tauri::State;
 
-use intime_scheduler::domain::ScheduleSlot;
-use intime_scheduler::scheduler::csp::{solve_daily_schedule, CspWeights};
-use intime_scheduler::scheduler::drift::replan_remaining_day;
-use intime_scheduler::scheduler::filter::{score_and_cull, FilterConfig};
 use crate::AppState;
 
-fn now_unix_ts() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+fn build_scheduler_config(
+    state: &State<'_, AppState>,
+    k_hat: f64,
+    sigma: f64,
+    now_minute: Option<u16>,
+    day_start_ts: Option<i64>,
+) -> Result<SchedulerConfig, AppError> {
+    let space = state
+        .space
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    let now = now_unix_ts();
+    let day_start = day_start_ts.unwrap_or(now - (now % 86_400));
+    let raw_min = now_minute.unwrap_or_else(|| (((now - day_start).clamp(0, 1435)) / 60) as u16);
+    let snapped_now = (((raw_min.min(1435) + 4) / 5) * 5).min(1435);
+    let mut cfg = SchedulerConfig::default();
+    cfg.day_start_ts = day_start;
+    cfg.now_ts = now;
+    cfg.sleep_start_min = space.settings.sleep_start_min;
+    cfg.sleep_end_min = space.settings.sleep_end_min;
+    cfg.wake_buffer_min = 45;
+    cfg.sleep_buffer_min = 45;
+    cfg.start_from_minute = snapped_now.max(space.settings.sleep_end_min.saturating_add(cfg.wake_buffer_min));
+    cfg.daily_energy_budget = space.settings.daily_energy_budget;
+    cfg.global_k_err = k_hat;
+    cfg.sigma_err = sigma;
+    Ok(cfg)
 }
 
 #[tauri::command]
-pub fn generate_daily_schedule(state: State<'_, AppState>) -> Result<Vec<ScheduleSlot>, String> {
-    let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    let graph = state.graph.read().map_err(|e| e.to_string())?;
-    let profile = state.profile.read().map_err(|e| e.to_string())?;
+pub fn get_daily_schedule(state: State<'_, AppState>) -> Result<Vec<ScheduleSlotDto>, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.list_schedule_slots()
+}
 
-    let tasks = db.list_tasks(&state.user_id).map_err(|e| e.to_string())?;
-    let sessions = db.list_pomodoro_sessions().map_err(|e| e.to_string())?;
-    let budgets = db.get_available_budgets(&state.user_id).map_err(|e| e.to_string())?;
-    let existing_slots = db.list_schedule_slots(&state.user_id).map_err(|e| e.to_string())?;
-    let hard_slots: Vec<ScheduleSlot> = existing_slots.into_iter().filter(|s| s.is_hard).collect();
+#[tauri::command]
+pub fn generate_daily_schedule(
+    state: State<'_, AppState>,
+    now_minute: Option<u16>,
+    day_start_ts: Option<i64>,
+) -> Result<ScheduleResultDto, AppError> {
+    let mut db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    let graph = state
+        .graph
+        .read()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
 
-    let now_ts = now_unix_ts();
-    let scored = score_and_cull(
-        tasks,
-        &[],
-        &[],
-        &sessions,
-        &budgets,
-        &graph,
-        now_ts,
-        &FilterConfig::default(),
-    );
-    db.update_scored_tasks(&scored).map_err(|e| e.to_string())?;
+    let records = db.list_pomodoro_records()?;
+    let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
+    let tasks = db.list_schedulable_tasks()?;
+    let cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
 
-    let result = solve_daily_schedule(
-        &scored,
-        &hard_slots,
-        &graph,
-        &profile,
-        now_ts,
-        &CspWeights::default(),
-    );
-    db.replace_schedule_slots(&state.user_id, &result.slots)
-        .map_err(|e| e.to_string())?;
-
-    Ok(result.slots)
+    let res = solve_daily_schedule(&tasks, &[], &graph, &cfg);
+    db.replace_schedule_slots(&res.slots)?;
+    db.sync_schedule_to_tasks(&res.slots, cfg.day_start_ts)?;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -58,44 +78,50 @@ pub fn replan_on_drift(
     state: State<'_, AppState>,
     task_id: String,
     drift_minutes: u16,
-) -> Result<Vec<ScheduleSlot>, String> {
-    let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    let graph = state.graph.read().map_err(|e| e.to_string())?;
-    let profile = state.profile.read().map_err(|e| e.to_string())?;
+    now_minute: Option<u16>,
+    day_start_ts: Option<i64>,
+) -> Result<ScheduleResultDto, AppError> {
+    let mut db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    let graph = state
+        .graph
+        .read()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
 
-    let existing = db.list_schedule_slots(&state.user_id).map_err(|e| e.to_string())?;
-    let active_slot_id = existing
-        .iter()
-        .find(|s| s.ref_id.as_deref() == Some(task_id.as_str()))
-        .map(|s| s.id.clone())
-        .unwrap_or_default();
+    let existing = db.list_schedule_slots()?;
+    let records = db.list_pomodoro_records()?;
+    let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
+    let tasks = db.list_schedulable_tasks()?;
+    let cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
 
-    let tasks = db.list_tasks(&state.user_id).map_err(|e| e.to_string())?;
-    let sessions = db.list_pomodoro_sessions().map_err(|e| e.to_string())?;
-    let budgets = db.get_available_budgets(&state.user_id).map_err(|e| e.to_string())?;
+    let res = replan_remaining_day(&task_id, drift_minutes, &tasks, &existing, &graph, &cfg);
+    db.replace_schedule_slots(&res.slots)?;
+    db.sync_schedule_to_tasks(&res.slots, cfg.day_start_ts)?;
+    Ok(res)
+}
 
-    let now_ts = now_unix_ts();
-    let remaining_tasks = score_and_cull(
-        tasks.into_iter().filter(|t| t.id != task_id).collect(),
-        &[],
-        &[],
-        &sessions,
-        &budgets,
-        &graph,
-        now_ts,
-        &FilterConfig::default(),
-    );
+#[tauri::command]
+pub fn record_pomodoro_session(
+    state: State<'_, AppState>,
+    task_object_id: Option<String>,
+    t_planned: f64,
+    t_actual: f64,
+    interruptions: u32,
+) -> Result<PomodoroStatsDto, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.record_pomodoro_session(task_object_id.as_deref(), t_planned, t_actual, interruptions)
+}
 
-    let res = replan_remaining_day(
-        &active_slot_id,
-        drift_minutes,
-        &remaining_tasks,
-        &existing,
-        &graph,
-        &profile,
-        now_ts,
-    );
-    db.replace_schedule_slots(&state.user_id, &res.slots)
-        .map_err(|e| e.to_string())?;
-    Ok(res.slots)
+#[tauri::command]
+pub fn get_pomodoro_stats(state: State<'_, AppState>) -> Result<PomodoroStatsDto, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.get_pomodoro_stats()
 }
