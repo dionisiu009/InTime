@@ -35,6 +35,7 @@ fn build_scheduler_config(
     cfg.daily_energy_budget = space.settings.daily_energy_budget;
     cfg.global_k_err = k_hat;
     cfg.sigma_err = sigma;
+    cfg.only_overdue_and_today = true;
     Ok(cfg)
 }
 

@@ -17,7 +17,7 @@ export type ScheduleState = 'unscheduled' | 'scheduled' | 'backlog';
 export type EnergyKind = 'neutral' | 'lotus' | 'bolt_1' | 'bolt_2' | 'bolt_3';
 export type CardViewMode = 'compact' | 'medium' | 'large';
 export type LinkStatus = 'active' | 'archived' | 'trashed';
-export type BudgetNodeKind = 'income' | 'account' | 'goal' | 'expense' | 'debt_in' | 'debt_out';
+export type BudgetNodeKind = 'income' | 'account' | 'goal' | 'expense' | 'debt' | 'debt_in' | 'debt_out';
 export type BufferOperation = 'cut' | 'copy';
 export type PinnedEntityType = 'object' | 'object_type' | 'tool' | 'project' | 'tag' | 'collection';
 export type UnscheduledCode = 'InsufficientTime' | 'InsufficientEnergy' | 'DeadlineConflict';
@@ -146,6 +146,7 @@ export interface ObjectCardDto {
   isCutInBuffer: boolean;
   commentsCount: number;
   tags: TagDto[];
+  projectId: string;
   projectIds: string[];
   metadata: Record<string, unknown>;
   task: TaskExtDto | null;
@@ -169,6 +170,16 @@ export interface TrashedOrArchivedEntry {
   linkStatus: LinkStatus;
   trashedAt: number | null;
   object: ObjectCardDto;
+}
+
+export interface ObjectRelationsDto {
+  parents: ObjectCardDto[];
+  children: ObjectCardDto[];
+}
+
+export interface ObjectRelationEdgeDto {
+  parentId: string;
+  childId: string;
 }
 
 export interface CollectionDto {
@@ -233,6 +244,30 @@ export interface BudgetNodeDto {
   sortOrder: number;
 }
 
+export interface BudgetProjectSummaryDto {
+  projectId: string;
+  title: string;
+  icon: string | null;
+  color: string | null;
+  budgetPinned: boolean;
+  incomeActual: number;
+  incomePlanned: number;
+  expenseActual: number;
+  expensePlanned: number;
+  netProfit: number;
+}
+
+export interface PersonDebtDto {
+  name: string;
+  netAmount: number;
+}
+
+export interface BudgetDebtSummaryDto {
+  owedToMe: number;
+  iOwe: number;
+  byPerson: PersonDebtDto[];
+}
+
 export interface BudgetOverviewDto {
   currency: string;
   totalIncomeMonth: number;
@@ -240,6 +275,11 @@ export interface BudgetOverviewDto {
   totalExpenseMonth: number;
   nodes: BudgetNodeDto[];
   recentTransactions: ObjectCardDto[];
+  projects: BudgetProjectSummaryDto[];
+  debtSummary: BudgetDebtSummaryDto;
+  totalTransactionsCount: number;
+  rangeStartTs: number | null;
+  rangeEndTs: number | null;
 }
 
 export interface ScheduleSlotDto {
@@ -283,8 +323,18 @@ export interface PomodoroStatsDto {
   lastSessionEndedAt: number | null;
 }
 
+export type ToolId =
+  | 'tasks'
+  | 'focus'
+  | 'budget'
+  | 'graph'
+  | 'search'
+  | 'unread_comments'
+  | 'archive'
+  | 'trash';
+
 export type TabTarget =
-  | { kind: 'tool'; toolId: 'tasks' | 'focus' | 'budget' | 'search' | 'unread_comments' | 'archive' | 'trash' }
+  | { kind: 'tool'; toolId: ToolId }
   | { kind: 'project'; projectId: string }
   | { kind: 'object_type'; objectType: ObjectType }
   | { kind: 'tag'; tagId: string }

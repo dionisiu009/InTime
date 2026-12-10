@@ -11,6 +11,8 @@ import type {
   LinkStatus,
   NavStateDto,
   ObjectCardDto,
+  ObjectRelationEdgeDto,
+  ObjectRelationsDto,
   ObjectType,
   PinnedEntityType,
   PinnedItemDto,
@@ -29,6 +31,10 @@ import type {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export function getFileStreamUrl(fileId: string): string {
+  return `intime-file://localhost/${fileId}`;
 }
 
 async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -151,6 +157,8 @@ export const ipc = {
     invokeCmd<ObjectCardDto>('toggle_habit_day', { objectId, dayIndex }),
   linkObjectToProjects: (objectId: string, projectIds: string[]) =>
     invokeCmd<void>('link_object_to_projects', { objectId, projectIds }),
+  setObjectProject: (objectId: string, projectId: string | null) =>
+    invokeCmd<void>('set_object_project', { objectId, projectId }),
   listObjectProjects: (objectId: string) =>
     invokeCmd<ProjectLinkEntry[]>('list_object_projects', { objectId }),
   archiveObjectLinks: (objectId: string, projectIds: string[]) =>
@@ -168,6 +176,16 @@ export const ipc = {
   addComment: (objectId: string, body: string) =>
     invokeCmd<CommentDto>('add_comment', { objectId, body }),
   listComments: (objectId: string) => invokeCmd<CommentDto[]>('list_comments', { objectId }),
+  linkObjectRelation: (parentId: string, childId: string) =>
+    invokeCmd<void>('link_object_relation', { parentId, childId }),
+  unlinkObjectRelation: (parentId: string, childId: string) =>
+    invokeCmd<void>('unlink_object_relation', { parentId, childId }),
+  listObjectRelations: (objectId: string) =>
+    invokeCmd<ObjectRelationsDto>('list_object_relations', { objectId }),
+  listAllObjectRelations: () =>
+    invokeCmd<ObjectRelationEdgeDto[]>('list_all_object_relations'),
+  saveObjectFile: (objectId: string, fileName: string, bytes: number[]) =>
+    invokeCmd<ObjectCardDto>('save_object_file', { objectId, fileName, bytes }),
 
   // Meta
   listTags: () => invokeCmd<TagDto[]>('list_tags'),
@@ -200,7 +218,11 @@ export const ipc = {
     invokeCmd<ObjectCardDto[]>('search_objects', { query, objectType: objectType ?? null }),
 
   // Budget
-  getBudgetOverview: () => invokeCmd<BudgetOverviewDto>('get_budget_overview'),
+  getBudgetOverview: (startTs?: number | null, endTs?: number | null) =>
+    invokeCmd<BudgetOverviewDto>('get_budget_overview', {
+      startTs: startTs ?? null,
+      endTs: endTs ?? null,
+    }),
   createBudgetNode: (input: {
     kind: BudgetNodeKind;
     name: string;
@@ -231,8 +253,36 @@ export const ipc = {
     tagIds?: string[];
     projectIds?: string[];
   }) => invokeCmd<ObjectCardDto>('create_budget_transaction', { input }),
-  listNodeTransactions: (nodeId: string) =>
-    invokeCmd<ObjectCardDto[]>('list_node_transactions', { nodeId }),
+  listNodeTransactions: (nodeId: string, startTs?: number | null, endTs?: number | null) =>
+    invokeCmd<ObjectCardDto[]>('list_node_transactions', {
+      nodeId,
+      startTs: startTs ?? null,
+      endTs: endTs ?? null,
+    }),
+  toggleBudgetPinnedProject: (projectId: string, pinned: boolean) =>
+    invokeCmd<void>('toggle_budget_pinned_project', { projectId, pinned }),
+  toggleBudgetTransactionConfirmed: (objectId: string, confirmed: boolean) =>
+    invokeCmd<ObjectCardDto>('toggle_budget_transaction_confirmed', { objectId, confirmed }),
+  listProjectTransactions: (projectId: string, startTs?: number | null, endTs?: number | null) =>
+    invokeCmd<ObjectCardDto[]>('list_project_transactions', {
+      projectId,
+      startTs: startTs ?? null,
+      endTs: endTs ?? null,
+    }),
+  updateBudgetTransaction: (
+    objectId: string,
+    accountNodeId: string,
+    signedAmount: number,
+    txDate?: number | null,
+    confirmed?: boolean | null,
+  ) =>
+    invokeCmd<ObjectCardDto>('update_budget_transaction', {
+      objectId,
+      accountNodeId,
+      signedAmount,
+      txDate: txDate ?? null,
+      confirmed: confirmed ?? null,
+    }),
 
   // Scheduler & Pomodoro
   getDailySchedule: () => invokeCmd<ScheduleSlotDto[]>('get_daily_schedule'),

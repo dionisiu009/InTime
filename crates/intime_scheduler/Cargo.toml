@@ -1,0 +1,14 @@
+[package]
+name = "intime_scheduler"
+version = "0.1.0"
+edition = "2021"
+description = "Energy-saving CSP scheduler, knowledge graph, and SQLite v2 storage for InTime"
+
+[dependencies]
+intime_core = { path = "../intime_core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+petgraph = "0.6"
+uuid = { version = "1.11", features = ["v7", "serde"] }
+regex = "1.11"
+rusqlite = { version = "0.32", features = ["bundled"] }

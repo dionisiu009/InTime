@@ -12,6 +12,7 @@
   import TasksTodayView from '$lib/presentation/views/TasksTodayView.svelte';
   import FocusPomodoroView from '$lib/presentation/views/FocusPomodoroView.svelte';
   import BudgetView from '$lib/presentation/views/BudgetView.svelte';
+  import GraphView from '$lib/presentation/views/GraphView.svelte';
   import SearchView from '$lib/presentation/views/SearchView.svelte';
   import TaskEditorView from '$lib/presentation/views/TaskEditorView.svelte';
   import CreateObjectModal from '$lib/presentation/modals/CreateObjectModal.svelte';
@@ -22,6 +23,8 @@
   import CreateProjectModal from '$lib/presentation/modals/CreateProjectModal.svelte';
   import BudgetTxModal from '$lib/presentation/modals/BudgetTxModal.svelte';
   import BudgetNodeModal from '$lib/presentation/modals/BudgetNodeModal.svelte';
+  import BudgetDateRangeModal from '$lib/presentation/modals/BudgetDateRangeModal.svelte';
+  import BudgetProjectPickerModal from '$lib/presentation/modals/BudgetProjectPickerModal.svelte';
 
   onMount(() => {
     const stopResponsive = appStore.initResponsiveListener();
@@ -48,6 +51,8 @@
       <FocusPomodoroView />
     {:else if target?.kind === 'tool' && target.toolId === 'budget'}
       <BudgetView />
+    {:else if target?.kind === 'tool' && target.toolId === 'graph'}
+      <GraphView />
     {:else if target?.kind === 'tool' && target.toolId === 'search'}
       <SearchView />
     {:else if target?.kind === 'tool' && target.toolId === 'archive'}
@@ -78,6 +83,7 @@
       targetId={appStore.activeModal.targetId}
       currentIcon={appStore.activeModal.currentIcon}
       currentColor={appStore.activeModal.currentColor}
+      currentTitle={appStore.activeModal.currentTitle}
     />
   {:else if appStore.activeModal?.kind === 'settings'}
     <SettingsModal />
@@ -99,6 +105,12 @@
   {/if}
   {#if budgetStore.nodeModalOpen}
     <BudgetNodeModal />
+  {/if}
+  {#if budgetStore.dateRangeModalOpen}
+    <BudgetDateRangeModal />
+  {/if}
+  {#if budgetStore.projectPickerOpen}
+    <BudgetProjectPickerModal />
   {/if}
 {:else}
   <div class="h-screen w-screen bg-black flex items-center justify-center text-[#8E8E93] text-sm">

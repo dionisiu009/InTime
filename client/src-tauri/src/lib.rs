@@ -17,6 +17,49 @@ pub struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("intime-file", |ctx, request| {
+            let file_id = request.uri().path().trim_start_matches('/').to_string();
+            let lookup = {
+                let state = ctx.app_handle().state::<AppState>();
+                let Ok(db) = state.db.lock() else {
+                    return tauri::http::Response::builder()
+                        .status(500)
+                        .body(Vec::new())
+                        .unwrap();
+                };
+                db.get_local_file_path(&file_id).ok()
+            };
+            let Some((path, ext)) = lookup else {
+                return tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                return tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            let mime = match ext.to_ascii_lowercase().as_str() {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                "svg" => "image/svg+xml",
+                "bmp" => "image/bmp",
+                "avif" => "image/avif",
+                "pdf" => "application/pdf",
+                _ => "application/octet-stream",
+            };
+            tauri::http::Response::builder()
+                .status(200)
+                .header("Content-Type", mime)
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "public, max-age=31536000")
+                .body(bytes)
+                .unwrap()
+        })
         .setup(|app| {
             let base_dir = app
                 .path()
@@ -51,6 +94,7 @@ pub fn run() {
             commands::objects::update_task_status,
             commands::objects::toggle_habit_day,
             commands::objects::link_object_to_projects,
+            commands::objects::set_object_project,
             commands::objects::list_object_projects,
             commands::objects::archive_object_links,
             commands::objects::trash_object_links,
@@ -61,6 +105,11 @@ pub fn run() {
             commands::objects::add_comment,
             commands::objects::list_comments,
             commands::objects::list_child_objects,
+            commands::objects::link_object_relation,
+            commands::objects::unlink_object_relation,
+            commands::objects::list_object_relations,
+            commands::objects::list_all_object_relations,
+            commands::objects::save_object_file,
             // Meta: Tags, Collections, Pinned, Buffer, Search
             commands::meta::list_tags,
             commands::meta::create_tag,
@@ -86,6 +135,10 @@ pub fn run() {
             commands::budget::delete_budget_node,
             commands::budget::create_budget_transaction,
             commands::budget::list_node_transactions,
+            commands::budget::toggle_budget_pinned_project,
+            commands::budget::toggle_budget_transaction_confirmed,
+            commands::budget::list_project_transactions,
+            commands::budget::update_budget_transaction,
             // Energy CSP Scheduler & Pomodoro
             commands::schedule::get_daily_schedule,
             commands::schedule::generate_daily_schedule,
