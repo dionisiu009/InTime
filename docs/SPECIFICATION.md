@@ -17,7 +17,7 @@
 | **Редактор і 2D-граф** | `Tiptap v2` (`ProseMirror`), `Pixi.js v8` (WebGL) + гібридний DOM LOD-оверлей | Блоковий Markdown-редактор із двонаправленими `[[посиланнями]]` та автодоповненням; інтерактивний 2D-граф знань (`>= 60 FPS`) з косинусною схожістю, лінзою фокусування й аурами кластерів |
 | **Семантичні ембединги** | `gemini-embedding-2-preview` (єдина модель, 768-dim Matryoshka) на боці `intime_server` | Єдиний латентний простір без змішування моделей: серверне індексування тексту, зображень і PDF (`inlineData`), 1-годинний idle debounce, пул ключів з failover, розрахунок $w_{sem}$ і $S_{sem}$ |
 | **Локальна БД** | `SQLite 3` (`rusqlite`, режим `WAL`, `FTS5`, тригери `sync_oplog`) | Автономне збереження 12 типів об'єктів, M:N зв'язків `object_relations`, фінансів CoinKeeper, векторів `object_embeddings` та журналу змін `sync_oplog` |
-| **Сервер синхронізації** | `Rust` (`crates/intime_server`: `Hyper`, `Tokio`, `SQLite WAL`, `Reqwest`) | Синхронізація об'єктів між підключеними клієнтами, серверна черга ембедингів з 1-годинним debounce, пул API-ключів Gemini з ролбеком при 429/401/403; подальше розширення до `Iroh` QUIC / `Garage S3` |
+| **Сервер синхронізації** | `Rust` (`crates/intime_server`: `Hyper`, `Tokio`, `SQLite WAL`, `Reqwest`) | Синхронізація об'єктів між підключеними клієнтами, серверна черга ембедингів з 1-годинним debounce, пул API-ключів Gemini з ролбеком при 429/401/403 та вбудований AMOLED веб-дашборд Control Plane (`http://127.0.0.1:8787/`); подальше розширення до `Iroh` QUIC / `Garage S3` |
 | **Цільові платформи** | GNU/Linux (WebKitGTK), Windows 10/11 (WebView2), macOS (WKWebView), Android (`Tauri Mobile`) | Єдина кросплатформна кодова база |
 
 ---

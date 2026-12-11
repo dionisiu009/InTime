@@ -1,0 +1,18 @@
+[package]
+name = "intime_server"
+version = "0.1.0"
+edition = "2021"
+description = "InTime Sync & Debounced Gemini Embedding Server (gemini-embedding-2-preview)"
+
+[dependencies]
+intime_core = { path = "../intime_core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

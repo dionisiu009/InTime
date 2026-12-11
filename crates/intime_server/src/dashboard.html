@@ -1,0 +1,1373 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>InTime Server — Control Plane Dashboard</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0b0b0d;
+      --card: #121214;
+      --card-2: #18181b;
+      --border: #242428;
+      --text: #f5f5f7;
+      --muted: #8e8e93;
+      --accent: #ff7a00;
+      --accent-tint: rgba(255, 122, 0, 0.14);
+      --green: #6bd968;
+      --green-tint: rgba(107, 217, 104, 0.14);
+      --amber: #f5b731;
+      --amber-tint: rgba(245, 183, 49, 0.14);
+      --red: #ef4444;
+      --red-tint: rgba(239, 68, 68, 0.14);
+      --blue: #4b8bff;
+      --blue-tint: rgba(75, 139, 255, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.45;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 236px 1fr;
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      padding: 18px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent-tint);
+      border: 1px solid rgba(255, 122, 0, 0.45);
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+    }
+
+    .nav-btn:hover {
+      background: var(--card);
+      color: var(--text);
+    }
+
+    .nav-btn.active {
+      background: var(--accent-tint);
+      border-color: rgba(255, 122, 0, 0.45);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .pill-mini {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .nav-btn.active .pill-mini {
+      border-color: rgba(255, 122, 0, 0.4);
+      color: var(--accent);
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .status-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(107, 217, 104, 0.7);
+      display: inline-block;
+    }
+
+    .dot.offline {
+      background: var(--red);
+      box-shadow: none;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 11.5px;
+      font-family: var(--mono);
+      color: var(--muted);
+    }
+
+    .chip.accent {
+      color: var(--accent);
+      border-color: rgba(255, 122, 0, 0.4);
+      background: var(--accent-tint);
+    }
+
+    .chip.green {
+      color: var(--green);
+      border-color: rgba(107, 217, 104, 0.35);
+      background: var(--green-tint);
+    }
+
+    .chip.amber {
+      color: var(--amber);
+      border-color: rgba(245, 183, 49, 0.35);
+      background: var(--amber-tint);
+    }
+
+    .chip.red {
+      color: var(--red);
+      border-color: rgba(239, 68, 68, 0.35);
+      background: var(--red-tint);
+    }
+
+    .chip.blue {
+      color: var(--blue);
+      border-color: rgba(75, 139, 255, 0.35);
+      background: var(--blue-tint);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+
+    .btn-danger {
+      color: var(--red);
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      border-radius: 8px;
+    }
+
+    .content {
+      padding: 20px 22px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      max-width: 1400px;
+      width: 100%;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px 16px;
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 4px;
+      font-family: var(--mono);
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .input, .select, .textarea {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      outline: none;
+    }
+
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .textarea {
+      width: 100%;
+      min-height: 220px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      resize: vertical;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--card-2);
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .log-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .log-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
+
+    .pairing-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 18px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid rgba(255, 122, 0, 0.35);
+      margin-top: 10px;
+    }
+
+    .pairing-code {
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: var(--accent);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 60;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: var(--card-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      font-size: 12.5px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+      display: none;
+    }
+
+    .toast.show { display: block; }
+
+    .hidden { display: none !important; }
+
+    .mobile-nav {
+      display: none;
+    }
+
+    @media (max-width: 900px) {
+      .app {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        display: none;
+      }
+      .mobile-nav {
+        display: flex;
+        gap: 6px;
+        overflow-x: auto;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      .mobile-nav .nav-btn {
+        width: auto;
+        white-space: nowrap;
+        padding: 6px 11px;
+      }
+      .topbar, .content {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">InTime Server</div>
+          <div class="brand-sub" id="sideVersion">v0.1.0 · Control Plane</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="desktopNav">
+        <button class="nav-btn active" data-tab="overview">
+          <span class="nav-left">Огляд</span>
+          <span class="pill-mini" id="navLogCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="queue">
+          <span class="nav-left">Черга ембедингів</span>
+          <span class="pill-mini" id="navPendingCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="keys">
+          <span class="nav-left">API-ключі Gemini</span>
+          <span class="pill-mini" id="navKeysCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="devices">
+          <span class="nav-left">Пристрої та доступ</span>
+          <span class="pill-mini" id="navDevicesCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="spaces">
+          <span class="nav-left">Простори та БД</span>
+          <span class="pill-mini" id="navSpacesCount">0</span>
+        </button>
+        <button class="nav-btn" data-tab="config">
+          <span class="nav-left">Налаштування і soul.md</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div>Модель: <span class="mono" style="color: var(--text);">gemini-embedding-2-preview</span></div>
+        <div>Адреса: <span class="mono" id="sideBindAddr">127.0.0.1:8787</span></div>
+        <div>Інваріант: єдиний 768-dim простір + 1h debounce</div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <div class="mobile-nav" id="mobileNav">
+        <button class="nav-btn active" data-tab="overview">Огляд</button>
+        <button class="nav-btn" data-tab="queue">Черга</button>
+        <button class="nav-btn" data-tab="keys">Ключі</button>
+        <button class="nav-btn" data-tab="devices">Пристрої</button>
+        <button class="nav-btn" data-tab="spaces">Простори і БД</button>
+        <button class="nav-btn" data-tab="config">Налаштування</button>
+      </div>
+
+      <header class="topbar">
+        <div class="status-line">
+          <span class="chip green" id="topOnlineChip"><span class="dot" id="topDot"></span><span id="topOnlineText">Сервер онлайн</span></span>
+          <span class="chip accent" id="topModelChip">gemini-embedding-2-preview</span>
+          <span class="chip" id="topDebounceChip">debounce: 3600 с</span>
+          <span class="chip" id="topUptimeChip">uptime: 0с</span>
+        </div>
+        <div class="actions">
+          <label class="chip" style="cursor:pointer;">
+            <input type="checkbox" id="autoRefreshChk" checked style="accent-color: var(--accent);" />
+            <span>Автооновлення (3с)</span>
+          </label>
+          <button class="btn" id="btnRefreshNow" type="button">Оновити</button>
+          <button class="btn" id="btnProcessReady" type="button">Обробити готові</button>
+          <button class="btn btn-primary" id="btnProcessAllNow" type="button">Порахувати всі зараз</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB 1: OVERVIEW -->
+        <section id="tab-overview">
+          <div class="kpi-grid">
+            <div class="card">
+              <div class="kpi-label"><span>Стан вузла</span><span class="chip green" style="padding:1px 7px;">HTTP / WAL</span></div>
+              <div class="kpi-val" id="kpiUptime">0с</div>
+              <div class="kpi-sub" id="kpiBind">—</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Ембединги (768-dim)</span><span class="chip accent" style="padding:1px 7px;">gemini-2</span></div>
+              <div class="kpi-val" id="kpiEmbedded">0 / 0</div>
+              <div class="kpi-sub" id="kpiEmbedPct">Покриття: 0%</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Черга 1-год debounce</span><span class="chip amber" style="padding:1px 7px;">Idle timer</span></div>
+              <div class="kpi-val" id="kpiPending">0</div>
+              <div class="kpi-sub" id="kpiNextDue">Готові зараз: 0</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Пул API-ключів</span><span class="chip blue" style="padding:1px 7px;">Failover</span></div>
+              <div class="kpi-val" id="kpiKeys">0 / 0</div>
+              <div class="kpi-sub" id="kpiKeysSub">Активні / Усього</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Підключені пристрої</span><span class="chip" style="padding:1px 7px;">Sync</span></div>
+              <div class="kpi-val" id="kpiDevices">0</div>
+              <div class="kpi-sub" id="kpiDevicesSub">Активних сесій</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Серверна БД SQLite</span><span class="chip" style="padding:1px 7px;">WAL</span></div>
+              <div class="kpi-val" id="kpiDbSize">0 KB</div>
+              <div class="kpi-sub" id="kpiWalSize">WAL: 0 KB · tombstones: 0</div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top: 14px;">
+            <div class="section-head">
+              <h2 class="section-title">Журнал подій сервера (Live Activity Log)</h2>
+              <span class="muted mono" style="font-size: 11.5px;" id="lastSyncTime">—</span>
+            </div>
+            <div class="log-list" id="activityLogList">
+              <div class="muted">Очікування подій...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: EMBEDDING QUEUE -->
+        <section id="tab-queue" class="hidden">
+          <div class="card">
+            <div class="section-head">
+              <h2 class="section-title">Синхронізовані об'єкти та черга gemini-embedding-2-preview</h2>
+              <div class="toolbar">
+                <select class="select" id="queueSpaceFilter">
+                  <option value="__all__">Усі простори</option>
+                </select>
+                <select class="select" id="queueStatusFilter">
+                  <option value="all">Усі статуси</option>
+                  <option value="waiting_debounce">Чекають 1-год таймер</option>
+                  <option value="ready_now">Готові до обробки</option>
+                  <option value="embedded">Ембединг готовий</option>
+                </select>
+                <input class="input" id="queueSearch" type="search" placeholder="Пошук за назвою або ID..." />
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Об'єкт</th>
+                    <th>Тип / Простір</th>
+                    <th>Статус</th>
+                    <th>Таймер 1 год</th>
+                    <th>Медіа</th>
+                    <th>Змінено / Клієнт</th>
+                    <th>Дія</th>
+                  </tr>
+                </thead>
+                <tbody id="queueTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: API KEYS POOL -->
+        <section id="tab-keys" class="hidden">
+          <div class="card">
+            <div class="section-head">
+              <h2 class="section-title">Пул API-ключів Gemini та Failover (Rollback)</h2>
+              <div class="toolbar">
+                <button class="btn btn-sm" id="btnResetCooldowns" type="button">Скинути cooldown</button>
+              </div>
+            </div>
+            <p class="muted" style="margin-top:0; font-size:12.5px;">
+              Ключі завжди маскуються на інтерфейсі. При HTTP 429 ключ переходить у паузу на 60 с і воркер автоматично бере наступний здоровий ключ; при 401/403 — пауза 600 с.
+            </p>
+            <div class="toolbar" style="margin-bottom: 14px;">
+              <input class="input mono" id="newApiKeyInput" type="password" placeholder="Вставте резервний Gemini API-ключ (AIza...)..." style="min-width: 280px; flex: 1;" />
+              <button class="btn btn-primary" id="btnAddKey" type="button">Додати ключ у пул</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Маскований ключ</th>
+                    <th>Статус</th>
+                    <th>Cooldown</th>
+                    <th>Успішних</th>
+                    <th>Ліміт 429</th>
+                    <th>Помилок 401/403</th>
+                    <th>Дія</th>
+                  </tr>
+                </thead>
+                <tbody id="keysTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: TRUSTED DEVICES & PAIRING -->
+        <section id="tab-devices" class="hidden">
+          <div class="two-col">
+            <div class="card">
+              <div class="section-head">
+                <h2 class="section-title">Підключені клієнти (Trusted Devices)</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Пристрій / Client ID</th>
+                      <th>Простір</th>
+                      <th>Синків</th>
+                      <th>Остання активність</th>
+                      <th>Статус</th>
+                      <th>Доступ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="devicesTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-head">
+                <h2 class="section-title">Прив'язка нового пристрою (Pairing)</h2>
+                <button class="btn btn-primary btn-sm" id="btnCreatePairing" type="button">Згенерувати Pairing-код</button>
+              </div>
+              <div class="toolbar" style="margin-bottom: 8px;">
+                <select class="select" id="pairingSpaceSelect">
+                  <option value="default">default</option>
+                </select>
+                <span class="muted" style="font-size:12px;">Код діє 10 хвилин</span>
+              </div>
+              <div id="pairingPreview">
+                <div class="muted" style="font-size:12.5px;">Натисніть «Згенерувати Pairing-код», щоб отримати одноразовий код та QR-мітку підключення.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: SPACES & STORAGE -->
+        <section id="tab-spaces" class="hidden">
+          <div class="card">
+            <div class="section-head">
+              <h2 class="section-title">Простори синхронізації</h2>
+            </div>
+            <div class="kpi-grid" id="spacesCardsGrid"></div>
+          </div>
+
+          <div class="card" style="margin-top: 14px;">
+            <div class="section-head">
+              <h2 class="section-title">Локальне сховище сервера SQLite WAL</h2>
+              <button class="btn btn-danger btn-sm" id="btnCompactDb" type="button">Очистити tombstones + VACUUM</button>
+            </div>
+            <div class="kpi-grid">
+              <div class="card" style="background: var(--bg);">
+                <div class="kpi-label">Шлях до БД</div>
+                <div class="mono" style="font-size:12px; word-break:break-all;" id="storageDbPath">—</div>
+              </div>
+              <div class="card" style="background: var(--bg);">
+                <div class="kpi-label">Основний файл БД</div>
+                <div class="kpi-val" id="storageDbBytes">0 KB</div>
+              </div>
+              <div class="card" style="background: var(--bg);">
+                <div class="kpi-label">Журнал WAL</div>
+                <div class="kpi-val" id="storageWalBytes">0 KB</div>
+              </div>
+              <div class="card" style="background: var(--bg);">
+                <div class="kpi-label">Видалені записи (tombstones)</div>
+                <div class="kpi-val" id="storageTombstones">0</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 6: CONFIG & SOUL.MD -->
+        <section id="tab-config" class="hidden">
+          <div class="two-col">
+            <div class="card">
+              <div class="section-head">
+                <h2 class="section-title">Налаштування 1-годинного Debounce</h2>
+              </div>
+              <p class="muted" style="margin-top:0; font-size:12.5px;">
+                Після останньої правки об'єкта з будь-якого клієнта сервер вичікує вказаний час тиші перед відправкою в <code>gemini-embedding-2-preview</code>. Для захисту диплома можна тимчасово обрати 10 с.
+              </p>
+              <div class="toolbar" style="margin-bottom: 12px;">
+                <button class="btn btn-sm preset-debounce" data-sec="10" type="button">10 с (демо)</button>
+                <button class="btn btn-sm preset-debounce" data-sec="300" type="button">5 хв</button>
+                <button class="btn btn-sm preset-debounce" data-sec="1800" type="button">30 хв</button>
+                <button class="btn btn-sm preset-debounce" data-sec="3600" type="button">1 год (3600 с)</button>
+              </div>
+              <div class="toolbar">
+                <input class="input mono" id="cfgDebounceInput" type="number" min="0" step="1" style="width: 140px;" />
+                <span class="muted">секунд</span>
+                <button class="btn btn-primary" id="btnSaveDebounce" type="button">Застосувати</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-head">
+                <h2 class="section-title">Серверний контекст (soul.md)</h2>
+                <button class="btn btn-primary btn-sm" id="btnSaveSoul" type="button">Зберегти soul.md</button>
+              </div>
+              <textarea class="textarea" id="soulEditor" spellcheck="false"></textarea>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (() => {
+      let stateData = null;
+      let activeTab = 'overview';
+      let loadedSoulOnce = false;
+      let pollHandle = null;
+
+      function escHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => el.classList.remove('show'), 3200);
+      }
+
+      function fmtDuration(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        if (s < 60) return s + 'с';
+        const m = Math.floor(s / 60);
+        const remS = s % 60;
+        if (m < 60) return m + 'хв ' + remS + 'с';
+        const h = Math.floor(m / 60);
+        const remM = m % 60;
+        return h + 'г ' + remM + 'хв';
+      }
+
+      function fmtBytes(bytes) {
+        const b = Number(bytes || 0);
+        if (b < 1024) return b + ' B';
+        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+        return (b / (1024 * 1024)).toFixed(2) + ' MB';
+      }
+
+      function fmtTime(ts) {
+        if (!ts) return '—';
+        return new Date(ts * 1000).toLocaleTimeString('uk-UA', { hour12: false });
+      }
+
+      function fmtDateTime(ts) {
+        if (!ts) return '—';
+        return new Date(ts * 1000).toLocaleString('uk-UA', {
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false
+        });
+      }
+
+      function buildPairingQrSvg(text) {
+        const size = 21;
+        let h = 2166136261;
+        for (let i = 0; i < text.length; i++) {
+          h ^= text.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        const cells = [];
+        function inFinder(r, c) {
+          return (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+        }
+        function finderPixel(r, c) {
+          const lr = r >= size - 7 ? r - (size - 7) : r;
+          const lc = c >= size - 7 ? c - (size - 7) : c;
+          if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return true;
+          if (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4) return true;
+          return false;
+        }
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            let on = false;
+            if (inFinder(r, c)) {
+              on = finderPixel(r, c);
+            } else {
+              h ^= (r * 31 + c * 17) & 0xff;
+              h = Math.imul(h, 16777619) >>> 0;
+              on = (h & 3) === 0 || (h & 7) === 5;
+            }
+            if (on) {
+              cells.push(`<rect x="${c * 5 + 10}" y="${r * 5 + 10}" width="4.4" height="4.4" rx="0.8" fill="#FF7A00"/>`);
+            }
+          }
+        }
+        return `<svg width="125" height="125" viewBox="0 0 125 125" style="background:#0b0b0d;border:1px solid #242428;border-radius:10px;">${cells.join('')}</svg>`;
+      }
+
+      async function postJson(url, body = {}) {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.error || ('HTTP ' + resp.status));
+        }
+        return data;
+      }
+
+      function switchTab(tab) {
+        activeTab = tab;
+        document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
+        ['overview', 'queue', 'keys', 'devices', 'spaces', 'config'].forEach((id) => {
+          document.getElementById('tab-' + id).classList.toggle('hidden', id !== tab);
+        });
+      }
+
+      document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      function renderAll() {
+        if (!stateData) return;
+        const d = stateData;
+        const nowClient = Math.floor(Date.now() / 1000);
+        const elapsedSinceFetch = Math.max(0, nowClient - (d._fetchedAt || nowClient));
+
+        document.getElementById('sideVersion').textContent = 'v' + d.version + ' · Control Plane';
+        document.getElementById('sideBindAddr').textContent = d.bindAddr;
+        document.getElementById('topModelChip').textContent = d.model;
+        document.getElementById('topDebounceChip').textContent = 'debounce: ' + d.debounceSeconds + ' с';
+        document.getElementById('topUptimeChip').textContent = 'uptime: ' + fmtDuration(d.uptimeSec + elapsedSinceFetch);
+
+        const topDot = document.getElementById('topDot');
+        const topChip = document.getElementById('topOnlineChip');
+        topDot.classList.toggle('offline', !d.online);
+        topChip.className = 'chip ' + (d.online ? 'green' : 'red');
+        document.getElementById('topOnlineText').textContent = d.online ? 'Сервер онлайн' : 'Офлайн';
+
+        const q = d.queue;
+        const totalObj = q.totalObjects || 0;
+        const embeddedObj = q.embeddedCount || 0;
+        const pct = totalObj > 0 ? Math.round((embeddedObj / totalObj) * 100) : 0;
+        const healthyKeys = (d.keys || []).filter((k) => Math.max(0, k.cooldownRemainingSec - elapsedSinceFetch) === 0).length;
+        const activeDevices = (d.devices || []).filter((dev) => dev.status === 'active').length;
+
+        document.getElementById('navLogCount').textContent = (d.activityLog || []).length;
+        document.getElementById('navPendingCount').textContent = q.pendingCount || 0;
+        document.getElementById('navKeysCount').textContent = (d.keys || []).length;
+        document.getElementById('navDevicesCount').textContent = (d.devices || []).length;
+        document.getElementById('navSpacesCount').textContent = (d.spaces || []).length;
+
+        document.getElementById('kpiUptime').textContent = fmtDuration(d.uptimeSec + elapsedSinceFetch);
+        document.getElementById('kpiBind').textContent = 'http://' + d.bindAddr + '/';
+        document.getElementById('kpiEmbedded').textContent = embeddedObj + ' / ' + totalObj;
+        document.getElementById('kpiEmbedPct').textContent = 'Покриття: ' + pct + '%';
+        document.getElementById('kpiPending').textContent = String(q.pendingCount || 0);
+        const nextDue = q.nextEligibleInSec == null ? null : Math.max(0, q.nextEligibleInSec - elapsedSinceFetch);
+        document.getElementById('kpiNextDue').textContent =
+          nextDue == null
+            ? 'Черга порожня'
+            : nextDue === 0
+              ? 'Готові зараз: ' + q.readyNowCount
+              : 'Найближчий за: ' + fmtDuration(nextDue);
+
+        document.getElementById('kpiKeys').textContent = healthyKeys + ' / ' + (d.keys || []).length;
+        document.getElementById('kpiKeysSub').textContent = healthyKeys === (d.keys || []).length ? 'Усі ключі готові' : 'Частина на cooldown';
+        document.getElementById('kpiDevices').textContent = String((d.devices || []).length);
+        document.getElementById('kpiDevicesSub').textContent = 'Активних: ' + activeDevices;
+        document.getElementById('kpiDbSize').textContent = fmtBytes(d.dbSizeBytes);
+        document.getElementById('kpiWalSize').textContent = 'WAL: ' + fmtBytes(d.walSizeBytes) + ' · tombstones: ' + d.tombstonesCount;
+        document.getElementById('lastSyncTime').textContent = 'Оновлено: ' + fmtTime(d.serverTime);
+
+        // Activity log
+        const logEl = document.getElementById('activityLogList');
+        if (!d.activityLog || d.activityLog.length === 0) {
+          logEl.innerHTML = '<div class="muted">Подій ще немає.</div>';
+        } else {
+          logEl.innerHTML = d.activityLog.map((ev) => {
+            const cls = ev.level === 'ok' ? 'green' : ev.level === 'warn' ? 'amber' : ev.level === 'err' ? 'red' : 'blue';
+            return `<div class="log-row">
+              <span class="mono muted" style="flex-shrink:0;">${escHtml(fmtTime(ev.ts))}</span>
+              <span class="chip ${cls}" style="padding:1px 7px; flex-shrink:0;">${escHtml(ev.category)}</span>
+              <span>${escHtml(ev.message)}</span>
+            </div>`;
+          }).join('');
+        }
+
+        // Space selectors sync
+        const spaceFilterEl = document.getElementById('queueSpaceFilter');
+        const prevSpace = spaceFilterEl.value;
+        const spaceIds = [...new Set(['default', ...(d.spaces || []).map((s) => s.spaceId)])];
+        spaceFilterEl.innerHTML = '<option value="__all__">Усі простори</option>' +
+          spaceIds.map((sid) => `<option value="${escHtml(sid)}">${escHtml(sid)}</option>`).join('');
+        if (spaceIds.includes(prevSpace) || prevSpace === '__all__') {
+          spaceFilterEl.value = prevSpace;
+        }
+
+        const pairSpaceEl = document.getElementById('pairingSpaceSelect');
+        const prevPairSpace = pairSpaceEl.value;
+        pairSpaceEl.innerHTML = spaceIds.map((sid) => `<option value="${escHtml(sid)}">${escHtml(sid)}</option>`).join('');
+        if (spaceIds.includes(prevPairSpace)) pairSpaceEl.value = prevPairSpace;
+
+        // Objects queue table
+        const statusFilter = document.getElementById('queueStatusFilter').value;
+        const searchQ = document.getElementById('queueSearch').value.trim().toLowerCase();
+        const filteredObjs = (d.objects || []).filter((obj) => {
+          if (statusFilter !== 'all' && obj.status !== statusFilter) return false;
+          if (searchQ && !obj.title.toLowerCase().includes(searchQ) && !obj.objectId.toLowerCase().includes(searchQ)) {
+            return false;
+          }
+          return true;
+        });
+
+        const queueBody = document.getElementById('queueTableBody');
+        if (filteredObjs.length === 0) {
+          queueBody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:22px;">Об\'єктів за вибраним фільтром немає</td></tr>';
+        } else {
+          queueBody.innerHTML = filteredObjs.map((obj) => {
+            const rem = obj.status === 'waiting_debounce'
+              ? Math.max(0, obj.remainingDebounceSec - elapsedSinceFetch)
+              : 0;
+            const effStatus = obj.status === 'waiting_debounce' && rem === 0 ? 'ready_now' : obj.status;
+            const badge = effStatus === 'embedded'
+              ? '<span class="chip green" style="padding:2px 8px;">Готово</span>'
+              : effStatus === 'ready_now'
+                ? '<span class="chip accent" style="padding:2px 8px;">Готовий до запиту</span>'
+                : '<span class="chip amber" style="padding:2px 8px;">Очікує 1г тиші</span>';
+            const timerTxt = effStatus === 'waiting_debounce'
+              ? `<span class="mono" style="color:var(--amber);">⏳ ${fmtDuration(rem)}</span>`
+              : effStatus === 'ready_now'
+                ? '<span class="mono" style="color:var(--accent);">0с (у черзі)</span>'
+                : `<span class="mono muted">${fmtTime(obj.embeddedAt)}</span>`;
+            const mediaBadge = obj.hasAttachment
+              ? `<span class="chip blue" style="padding:1px 7px;">${escHtml(obj.attachmentMime || 'file')}</span>`
+              : '<span class="muted">—</span>';
+
+            return `<tr>
+              <td>
+                <div style="font-weight:500;">${escHtml(obj.title || '(без назви)')}</div>
+                <div class="mono muted" style="font-size:11px;">${escHtml(obj.objectId.slice(0, 14))}… · #${escHtml(obj.contentHash)}</div>
+              </td>
+              <td>
+                <span class="chip" style="padding:1px 7px;">${escHtml(obj.objectType)}</span>
+                <div class="mono muted" style="font-size:11px; margin-top:2px;">${escHtml(obj.spaceId)}</div>
+              </td>
+              <td>${badge}</td>
+              <td>${timerTxt}</td>
+              <td>${mediaBadge}</td>
+              <td>
+                <div>${escHtml(fmtDateTime(obj.lastModifiedAt))}</div>
+                <div class="mono muted" style="font-size:11px;">${escHtml(obj.lastClientId.slice(0, 10))}</div>
+              </td>
+              <td>
+                <button class="btn btn-sm reembed-btn" data-space="${escHtml(obj.spaceId)}" data-id="${escHtml(obj.objectId)}" type="button">Перерахувати</button>
+              </td>
+            </tr>`;
+          }).join('');
+        }
+
+        // Keys table
+        const keysBody = document.getElementById('keysTableBody');
+        if (!d.keys || d.keys.length === 0) {
+          keysBody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:20px;">Пул ключів порожній — додайте ключ вище або у .env.local</td></tr>';
+        } else {
+          keysBody.innerHTML = d.keys.map((k) => {
+            const rem = Math.max(0, k.cooldownRemainingSec - elapsedSinceFetch);
+            const badge = rem === 0
+              ? '<span class="chip green" style="padding:2px 8px;">Активний</span>'
+              : k.status === 'auth_cooldown'
+                ? '<span class="chip red" style="padding:2px 8px;">Auth 401/403</span>'
+                : '<span class="chip amber" style="padding:2px 8px;">Ліміт 429</span>';
+            return `<tr>
+              <td class="mono">#${k.index + 1}</td>
+              <td class="mono">${escHtml(k.maskedKey)}</td>
+              <td>${badge}</td>
+              <td class="mono">${rem === 0 ? '—' : fmtDuration(rem)}</td>
+              <td class="mono" style="color:var(--green);">${k.okCount}</td>
+              <td class="mono" style="color:var(--amber);">${k.rateLimitCount}</td>
+              <td class="mono" style="color:var(--red);">${k.authErrorCount}</td>
+              <td><button class="btn btn-danger btn-sm remove-key-btn" data-idx="${k.index}" type="button">Видалити</button></td>
+            </tr>`;
+          }).join('');
+        }
+
+        // Devices table
+        const devBody = document.getElementById('devicesTableBody');
+        if (!d.devices || d.devices.length === 0) {
+          devBody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">Ще жоден клієнт не синхронізувався</td></tr>';
+        } else {
+          devBody.innerHTML = d.devices.map((dev) => {
+            const age = Math.max(0, (d.serverTime || nowClient) - dev.lastSeenAt + elapsedSinceFetch);
+            const badge = dev.status === 'revoked'
+              ? '<span class="chip red" style="padding:2px 8px;">Відкликано</span>'
+              : age <= 120
+                ? '<span class="chip green" style="padding:2px 8px;">Онлайн</span>'
+                : '<span class="chip" style="padding:2px 8px;">Очікування</span>';
+            const nextStatus = dev.status === 'revoked' ? 'active' : 'revoked';
+            const btnLabel = dev.status === 'revoked' ? 'Відновити' : 'Відкликати';
+            return `<tr>
+              <td>
+                <div style="font-weight:500;">${escHtml(dev.deviceName)}</div>
+                <div class="mono muted" style="font-size:11px;">${escHtml(dev.clientId)}</div>
+              </td>
+              <td class="mono">${escHtml(dev.spaceId)}</td>
+              <td class="mono">${dev.syncCount}</td>
+              <td>${escHtml(fmtDateTime(dev.lastSeenAt))}</td>
+              <td>${badge}</td>
+              <td>
+                <button class="btn btn-sm ${dev.status === 'revoked' ? '' : 'btn-danger'} dev-status-btn" data-client="${escHtml(dev.clientId)}" data-next="${nextStatus}" type="button">${btnLabel}</button>
+              </td>
+            </tr>`;
+          }).join('');
+        }
+
+        // Pairing token card
+        const pairBox = document.getElementById('pairingPreview');
+        if (d.pairingTokens && d.pairingTokens.length > 0) {
+          const tok = d.pairingTokens[0];
+          const rem = Math.max(0, tok.expiresAt - (d.serverTime || nowClient) - elapsedSinceFetch);
+          if (rem > 0) {
+            const payloadUri = `intime://pair?code=${tok.code}&space=${tok.spaceId}`;
+            pairBox.innerHTML = `<div class="pairing-box">
+              ${buildPairingQrSvg(payloadUri)}
+              <div>
+                <div class="muted" style="font-size:11.5px;">Одноразовий код прив'язки (${escHtml(tok.spaceId)})</div>
+                <div class="pairing-code">${escHtml(tok.code)}</div>
+                <div class="mono muted" style="font-size:11.5px;">Діє ще: ${fmtDuration(rem)}</div>
+              </div>
+            </div>`;
+          }
+        }
+
+        // Spaces & Storage
+        const spacesGrid = document.getElementById('spacesCardsGrid');
+        if (!d.spaces || d.spaces.length === 0) {
+          spacesGrid.innerHTML = '<div class="muted">Просторів ще немає.</div>';
+        } else {
+          spacesGrid.innerHTML = d.spaces.map((sp) => `
+            <div class="card" style="background: var(--bg);">
+              <div class="kpi-label">
+                <span style="color:var(--text);font-weight:600;">${escHtml(sp.spaceId)}</span>
+                <span class="chip accent" style="padding:1px 7px;">${sp.embeddedCount}/${sp.totalObjects}</span>
+              </div>
+              <div class="kpi-sub">У черзі: ${sp.pendingCount} (готові: ${sp.readyNowCount})</div>
+              <div class="kpi-sub">Медіа-файли: ${sp.attachmentsCount}</div>
+              <div class="kpi-sub">Активність: ${escHtml(fmtDateTime(sp.lastActivityAt))}</div>
+            </div>
+          `).join('');
+        }
+
+        document.getElementById('storageDbPath').textContent = d.dbPath || '—';
+        document.getElementById('storageDbBytes').textContent = fmtBytes(d.dbSizeBytes);
+        document.getElementById('storageWalBytes').textContent = fmtBytes(d.walSizeBytes);
+        document.getElementById('storageTombstones').textContent = String(d.tombstonesCount || 0);
+
+        if (!loadedSoulOnce) {
+          loadedSoulOnce = true;
+          document.getElementById('cfgDebounceInput').value = String(d.debounceSeconds);
+          document.getElementById('soulEditor').value = d.soulMd || '';
+        }
+      }
+
+      async function fetchOverview() {
+        try {
+          const sp = document.getElementById('queueSpaceFilter').value;
+          const q = sp && sp !== '__all__' ? '?space_id=' + encodeURIComponent(sp) : '';
+          const resp = await fetch('/api/v1/dashboard/overview' + q);
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          data._fetchedAt = Math.floor(Date.now() / 1000);
+          stateData = data;
+          renderAll();
+        } catch (err) {
+          document.getElementById('topDot').classList.add('offline');
+          document.getElementById('topOnlineChip').className = 'chip red';
+          document.getElementById('topOnlineText').textContent = 'Немає з\'єднання';
+        }
+      }
+
+      // Wire controls
+      document.getElementById('btnRefreshNow').addEventListener('click', fetchOverview);
+      document.getElementById('queueSpaceFilter').addEventListener('change', fetchOverview);
+      document.getElementById('queueStatusFilter').addEventListener('change', renderAll);
+      document.getElementById('queueSearch').addEventListener('input', renderAll);
+
+      document.getElementById('btnProcessReady').addEventListener('click', async () => {
+        try {
+          const res = await postJson('/api/v1/embeddings/process-now', { ignoreDebounce: false });
+          showToast(`Оброблено готових: ${res.processed}, помилок: ${res.failed}`);
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnProcessAllNow').addEventListener('click', async () => {
+        try {
+          const sp = document.getElementById('queueSpaceFilter').value;
+          const body = { ignoreDebounce: true };
+          if (sp && sp !== '__all__') body.spaceId = sp;
+          const res = await postJson('/api/v1/embeddings/process-now', body);
+          showToast(`Пораховано ембедингів: ${res.processed}${res.lastError ? ' (' + res.lastError + ')' : ''}`);
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnAddKey').addEventListener('click', async () => {
+        const inp = document.getElementById('newApiKeyInput');
+        const key = inp.value.trim();
+        if (!key) return;
+        try {
+          await postJson('/api/v1/dashboard/keys/add', { apiKey: key });
+          inp.value = '';
+          showToast('API-ключ додано до пулу');
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnResetCooldowns').addEventListener('click', async () => {
+        try {
+          await postJson('/api/v1/dashboard/keys/reset');
+          showToast('Cooldown для всіх ключів скинуто');
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnCreatePairing').addEventListener('click', async () => {
+        try {
+          const spaceId = document.getElementById('pairingSpaceSelect').value || 'default';
+          const tok = await postJson('/api/v1/dashboard/pairing', { spaceId });
+          showToast('Створено код прив\'язки: ' + tok.code);
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnCompactDb').addEventListener('click', async () => {
+        try {
+          const res = await postJson('/api/v1/dashboard/storage/compact');
+          showToast(`Очищено tombstones: ${res.purgedTombstones}. БД: ${fmtBytes(res.dbSizeBytes)}`);
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.querySelectorAll('.preset-debounce').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.getElementById('cfgDebounceInput').value = btn.dataset.sec;
+        });
+      });
+
+      document.getElementById('btnSaveDebounce').addEventListener('click', async () => {
+        const val = parseInt(document.getElementById('cfgDebounceInput').value, 10);
+        if (Number.isNaN(val) || val < 0) return;
+        try {
+          await postJson('/api/v1/dashboard/config', { debounceSeconds: val });
+          showToast(`Затримку змінено на ${val} с`);
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      document.getElementById('btnSaveSoul').addEventListener('click', async () => {
+        try {
+          await postJson('/api/v1/dashboard/config', { soulMd: document.getElementById('soulEditor').value });
+          showToast('soul.md збережено на сервері');
+          await fetchOverview();
+        } catch (e) { showToast('Помилка: ' + e.message); }
+      });
+
+      // Delegated table button clicks
+      document.addEventListener('click', async (ev) => {
+        const reBtn = ev.target.closest('.reembed-btn');
+        if (reBtn) {
+          reBtn.disabled = true;
+          try {
+            const res = await postJson('/api/v1/dashboard/objects/reembed', {
+              spaceId: reBtn.dataset.space,
+              objectId: reBtn.dataset.id,
+            });
+            showToast(res.ok ? 'Ембединг оновлено' : 'Об\'єкт не змінено');
+            await fetchOverview();
+          } catch (e) {
+            showToast('Помилка: ' + e.message);
+          } finally {
+            reBtn.disabled = false;
+          }
+          return;
+        }
+
+        const rmKeyBtn = ev.target.closest('.remove-key-btn');
+        if (rmKeyBtn) {
+          try {
+            await postJson('/api/v1/dashboard/keys/remove', { index: Number(rmKeyBtn.dataset.idx) });
+            showToast('Ключ видалено');
+            await fetchOverview();
+          } catch (e) { showToast('Помилка: ' + e.message); }
+          return;
+        }
+
+        const devBtn = ev.target.closest('.dev-status-btn');
+        if (devBtn) {
+          try {
+            await postJson('/api/v1/dashboard/devices/status', {
+              clientId: devBtn.dataset.client,
+              status: devBtn.dataset.next,
+            });
+            showToast('Статус пристрою оновлено');
+            await fetchOverview();
+          } catch (e) { showToast('Помилка: ' + e.message); }
+        }
+      });
+
+      document.getElementById('autoRefreshChk').addEventListener('change', (e) => {
+        if (e.target.checked) {
+          if (!pollHandle) pollHandle = setInterval(fetchOverview, 3000);
+        } else if (pollHandle) {
+          clearInterval(pollHandle);
+          pollHandle = null;
+        }
+      });
+
+      // Initial fetch + 3s auto-refresh + 1s live countdown tick
+      fetchOverview();
+      pollHandle = setInterval(fetchOverview, 3000);
+      setInterval(() => {
+        if (stateData) renderAll();
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>
