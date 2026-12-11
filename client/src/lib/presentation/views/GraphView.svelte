@@ -15,7 +15,11 @@
     SemanticEdgeDto,
   } from '$lib/domain/types';
   import { i18n } from '$lib/i18n/index.svelte';
-  import { syncWorkspaceEmbeddings } from '$lib/infrastructure/embeddings';
+  import {
+    fetchServerEmbeddingStatus,
+    syncWorkspaceWithServer,
+    type ServerEmbeddingStatus,
+  } from '$lib/infrastructure/embeddings';
   import { UI_ICONS } from '$lib/infrastructure/icons';
   import { ipc, isTauriRuntime } from '$lib/infrastructure/ipc';
   import AppIcon from '$lib/presentation/common/AppIcon.svelte';
@@ -28,6 +32,8 @@
   let projectGravities = $state<ProjectGravityDto[]>([]);
   let isEmptyGraph = $state(false);
   let stats = $state({ projects: 0, objects: 0, edges: 0 });
+  let serverStatus = $state<ServerEmbeddingStatus | null>(null);
+  let syncingServer = $state(false);
 
   let hoveredSummary = $state<{
     id: string;
@@ -104,7 +110,6 @@
   const activePointers = new Map<number, { x: number; y: number }>();
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
-  let didBackgroundEmbedSync = false;
 
   let lastFitNonce = graphSettingsStore.fitNonce;
   let lastRestartNonce = graphSettingsStore.restartNonce;
@@ -370,15 +375,16 @@
       cx /= comp.length;
       cy /= comp.length;
 
-      let maxR = 28;
+      let maxR = 24;
       for (const cn of comp) {
         const d = Math.hypot(cn.x - cx, cn.y - cy);
         if (d > maxR) maxR = d;
       }
-      const radius = maxR + 42;
+      if (maxR > 150) continue;
+      const radius = Math.min(135, maxR + 28);
       const col = comp[0].colorNum;
-      g.circle(cx, cy, radius).fill({ color: col, alpha: 0.045 });
-      g.circle(cx, cy, radius * 0.68).fill({ color: col, alpha: 0.035 });
+      g.circle(cx, cy, radius).fill({ color: col, alpha: 0.04 });
+      g.circle(cx, cy, radius * 0.65).fill({ color: col, alpha: 0.03 });
     }
   }
 
@@ -996,6 +1002,26 @@
     appStore.showToast(i18n.t('graph.edge_pinned'));
   }
 
+  async function syncWithServerAndRefresh(): Promise<void> {
+    if (syncingServer) return;
+    syncingServer = true;
+    try {
+      const serverUrl = appStore.settings.syncServerUrl;
+      const spaceId = appStore.settings.spaceId || 'default';
+      const apiKeys = appStore.settings.embeddingApiKeys ?? [];
+      const [syncRes, st] = await Promise.all([
+        syncWorkspaceWithServer(serverUrl, spaceId, workspaceStore.allObjects, apiKeys),
+        fetchServerEmbeddingStatus(serverUrl, spaceId),
+      ]);
+      serverStatus = st;
+      if (syncRes.pulled > 0) {
+        await loadGraphData();
+      }
+    } finally {
+      syncingServer = false;
+    }
+  }
+
   $effect(() => {
     void workspaceStore.allObjects;
     void workspaceStore.projects;
@@ -1060,6 +1086,7 @@
   onMount(() => {
     let disposed = false;
     let observer: ResizeObserver | null = null;
+    let syncInterval: ReturnType<typeof setInterval> | null = null;
 
     if (containerEl) {
       viewWidth = Math.max(200, containerEl.clientWidth);
@@ -1104,20 +1131,13 @@
 
       rebuildGraph(true);
 
-      // Quietly compute cloud gemini-embedding-2 vectors in background if API keys are configured
-      const apiKeys = appStore.settings.embeddingApiKeys ?? [];
-      if (!didBackgroundEmbedSync && apiKeys.length > 0 && workspaceStore.allObjects.length > 0) {
-        didBackgroundEmbedSync = true;
-        void syncWorkspaceEmbeddings(
-          workspaceStore.allObjects,
-          apiKeys,
-          appStore.settings.embeddingModel ?? 'gemini-embedding-2-preview',
-        ).then((res) => {
-          if (!disposed && res.indexed > 0) {
-            void loadGraphData();
-          }
-        });
-      }
+      // Sync objects with intime_server (1h idle debounce on server) & pull completed gemini-embedding-2 vectors
+      void syncWithServerAndRefresh();
+      syncInterval = setInterval(() => {
+        if (!disposed) {
+          void syncWithServerAndRefresh();
+        }
+      }, 30000);
 
       observer = new ResizeObserver((entries) => {
         for (const entry of entries) {
@@ -1150,6 +1170,7 @@
     return () => {
       disposed = true;
       observer?.disconnect();
+      if (syncInterval) clearInterval(syncInterval);
     };
   });
 
@@ -1334,6 +1355,29 @@
           {graphSettingsStore.similarityThreshold.toFixed(2)}
         </span>
       </label>
+    {/if}
+
+    {#if serverStatus}
+      <button
+        type="button"
+        onclick={() => void syncWithServerAndRefresh()}
+        title={serverStatus.online ? i18n.t('graph.server_sync') : i18n.t('graph.server_offline')}
+        class="hidden md:inline-flex items-center gap-1.5 rounded-full bg-[#141414]/85 border border-[var(--border-default)] hover:border-[var(--accent)] px-2.5 py-1 text-[10.5px] font-mono-num text-[var(--text-secondary)] backdrop-blur-sm transition-colors"
+      >
+        <span
+          class="h-1.5 w-1.5 rounded-full {serverStatus.online ? 'bg-[#6BD968]' : 'bg-[#6E6E73]'}"
+        ></span>
+        <span>
+          {#if serverStatus.online}
+            {serverStatus.embeddedCount}/{serverStatus.totalObjects}{serverStatus.pendingCount > 0
+              ? ` · ⏳${serverStatus.pendingCount}`
+              : ''}
+          {:else}
+            {i18n.t('graph.server_offline')}
+          {/if}
+        </span>
+        <UI_ICONS.RefreshCw size={11} class={syncingServer ? 'animate-spin text-[var(--accent)]' : ''} />
+      </button>
     {/if}
   </div>
 

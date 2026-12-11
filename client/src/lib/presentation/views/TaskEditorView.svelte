@@ -810,7 +810,7 @@
     if (pids.length > 0) {
       await ipc.trashObjectLinks(task.id, pids);
     } else {
-      await ipc.deleteObjectFromDevice(task.id);
+      await workspaceStore.deleteObjectFromDevice(task.id);
     }
     await Promise.all([workspaceStore.refreshMeta(), workspaceStore.refreshActiveFeed()]);
     workspaceStore.closeTaskEditor();

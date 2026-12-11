@@ -1,7 +1,7 @@
 use intime_core::{
-    AppError, AppErrorCode, CommentDto, LinkStatus, ObjectCardDto, ObjectRelationEdgeDto,
-    ObjectRelationsDto, ProjectGravityDto, ProjectLinkEntry, SemanticEdgeDto, TaskStatus,
-    TrashedOrArchivedEntry,
+    AppError, AppErrorCode, CommentDto, EmbeddingUpsertDto, LinkStatus, ObjectCardDto,
+    ObjectRelationEdgeDto, ObjectRelationsDto, ProjectGravityDto, ProjectLinkEntry,
+    SemanticEdgeDto, TaskStatus, TrashedOrArchivedEntry,
 };
 use intime_scheduler::storage::objects::{
     CreateObjectInput, ObjectQueryFilter, UpdateObjectInput,
@@ -317,6 +317,18 @@ pub fn upsert_object_embedding(
         .lock()
         .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
     db.upsert_object_embedding(&object_id, &model, &vector, &content_hash)
+}
+
+#[tauri::command]
+pub fn upsert_object_embeddings_batch(
+    state: State<'_, AppState>,
+    items: Vec<EmbeddingUpsertDto>,
+) -> Result<usize, AppError> {
+    let mut db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.upsert_object_embeddings_batch(&items)
 }
 
 #[tauri::command]

@@ -195,6 +195,9 @@ export const ipc = {
     vector: number[],
     contentHash: string,
   ) => invokeCmd<void>('upsert_object_embedding', { objectId, model, vector, contentHash }),
+  upsertObjectEmbeddingsBatch: (
+    items: { objectId: string; model: string; vector: number[]; contentHash: string }[],
+  ) => invokeCmd<number>('upsert_object_embeddings_batch', { items }),
   listEmbeddedHashes: () =>
     invokeCmd<Record<string, [string, string]>>('list_embedded_hashes'),
   listSemanticEdges: (minSimilarity: number) =>

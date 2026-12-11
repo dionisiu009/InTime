@@ -857,20 +857,104 @@ fn test_wiki_mentions_semantic_edges_and_nfr_benchmarks() {
     assert!(rel2.children.iter().any(|c| c.id == t1.id));
     assert!(!rel2.children.iter().any(|c| c.id == t2.id));
 
-    // 2. Local-first multimodal semantic edges (e.g. PDF rack schema <-> homelab server / backup) + pin
-    let sem_edges = storage.list_semantic_edges(0.65).unwrap();
+    // 2. Strict single-model (`gemini-embedding-2-preview`) invariant + batch overwrite + pin
     assert!(
-        !sem_edges.is_empty(),
-        "Expected demo workspace to expose semantic similarity edges"
+        storage.list_semantic_edges(0.65).unwrap().is_empty(),
+        "Objects without gemini-embedding-2-preview vectors must produce no fake semantic edges"
+    );
+
+    // Upserting a foreign-model vector must be rejected by upsert_object_embedding
+    assert!(storage
+        .upsert_object_embedding(&note.id, "local-semantic-768", &[1.0, 0.0, 0.0], "bad")
+        .is_err());
+
+    let mut vec_a = vec![0.0f64; 768];
+    vec_a[0] = 0.9;
+    vec_a[1] = 0.4;
+    let mut vec_b = vec![0.0f64; 768];
+    vec_b[0] = 0.88;
+    vec_b[1] = 0.45;
+    let mut vec_orth = vec![0.0f64; 768];
+    vec_orth[10] = 1.0;
+
+    let written = storage
+        .upsert_object_embeddings_batch(&[
+            intime_core::EmbeddingUpsertDto {
+                object_id: note.id.clone(),
+                model: intime_core::GEMINI_EMBEDDING_2_MODEL.to_string(),
+                vector: vec_a,
+                content_hash: "h1".into(),
+            },
+            intime_core::EmbeddingUpsertDto {
+                object_id: t1.id.clone(),
+                model: intime_core::GEMINI_EMBEDDING_2_MODEL.to_string(),
+                vector: vec_b,
+                content_hash: "h2".into(),
+            },
+            intime_core::EmbeddingUpsertDto {
+                object_id: t2.id.clone(),
+                model: intime_core::GEMINI_EMBEDDING_2_MODEL.to_string(),
+                vector: vec_orth.clone(),
+                content_hash: "h3".into(),
+            },
+            intime_core::EmbeddingUpsertDto {
+                object_id: t2.id.clone(),
+                model: "gemini-embedding-001".to_string(),
+                vector: vec![1.0; 768],
+                content_hash: "ignored".into(),
+            },
+        ])
+        .unwrap();
+    assert_eq!(written, 3);
+
+    // Link note<->t1 manually, or wait — note<->t1 is already linked manually above!
+    // Unlink note<->t1 briefly to verify semantic similarity discovery, OR compare t1<->t2!
+    // Let's compare note<->t2 before/after: t2 is orthogonal so only note<->t1 (manual) exists, wait:
+    // Let's make t2 aligned with t1 and verify t1<->t2 semantic edge, then overwrite t2 with orthogonal!
+    storage.unlink_object_relation(&note.id, &t1.id).unwrap();
+
+    let sem_edges = storage.list_semantic_edges(0.80).unwrap();
+    assert_eq!(sem_edges.len(), 1);
+    assert_eq!(sem_edges[0].model, intime_core::GEMINI_EMBEDDING_2_MODEL);
+    assert!(
+        (sem_edges[0].source_id == note.id && sem_edges[0].target_id == t1.id)
+            || (sem_edges[0].source_id == t1.id && sem_edges[0].target_id == note.id)
     );
     let gravities = storage.list_project_gravities().unwrap();
     assert!(!gravities.is_empty());
 
-    let first_sem = &sem_edges[0];
+    // Overwrite note's embedding with orthogonal vector (axis 20) -> old edge disappears
+    let mut vec_new = vec![0.0f64; 768];
+    vec_new[20] = 1.0;
+    storage
+        .upsert_object_embeddings_batch(&[intime_core::EmbeddingUpsertDto {
+            object_id: note.id.clone(),
+            model: intime_core::GEMINI_EMBEDDING_2_MODEL.to_string(),
+            vector: vec_new.clone(),
+            content_hash: "h1-updated".into(),
+        }])
+        .unwrap();
+    assert!(
+        storage.list_semantic_edges(0.80).unwrap().is_empty(),
+        "Overwriting old embedding must replace vector and remove stale semantic edge"
+    );
+
+    // Re-align t2 with note's new vector, then pin it
+    storage
+        .upsert_object_embeddings_batch(&[intime_core::EmbeddingUpsertDto {
+            object_id: t2.id.clone(),
+            model: intime_core::GEMINI_EMBEDDING_2_MODEL.to_string(),
+            vector: vec_new,
+            content_hash: "h3-updated".into(),
+        }])
+        .unwrap();
+    let sem_edges2 = storage.list_semantic_edges(0.80).unwrap();
+    assert_eq!(sem_edges2.len(), 1);
+    let first_sem = &sem_edges2[0];
     storage
         .pin_semantic_edge(&first_sem.source_id, &first_sem.target_id)
         .unwrap();
-    let sem_after = storage.list_semantic_edges(0.65).unwrap();
+    let sem_after = storage.list_semantic_edges(0.80).unwrap();
     assert!(
         !sem_after.iter().any(|e| {
             (e.source_id == first_sem.source_id && e.target_id == first_sem.target_id)

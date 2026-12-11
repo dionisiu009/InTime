@@ -56,6 +56,7 @@ export interface SpaceSettings {
   cacheLimitGb: number;
   embeddingApiKeys?: string[];
   embeddingModel?: string;
+  syncServerUrl?: string;
 }
 
 export interface ReminderInfo {

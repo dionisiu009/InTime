@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'intime.graphSettings.v1';
+const STORAGE_KEY = 'intime.graphSettings.v2';
 
 export interface GraphSettingsSnapshot {
   showInbox: boolean;
@@ -29,7 +29,7 @@ const DEFAULTS: GraphSettingsSnapshot = {
   showSemanticLinks: true,
   similarityThreshold: 0.76,
   hoverLensMode: true,
-  showClusterAuras: true,
+  showClusterAuras: false,
   goalGravityMode: false,
   showLabels: true,
   showCompleted: true,

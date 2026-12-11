@@ -66,9 +66,8 @@
   async function confirmDeleteFromDevice() {
     if (!deleteDeviceTarget || !allChecked) return;
     try {
-      await ipc.deleteObjectFromDevice(deleteDeviceTarget.object.id);
+      await workspaceStore.deleteObjectFromDevice(deleteDeviceTarget.object.id);
       deleteDeviceTarget = null;
-      await Promise.all([workspaceStore.refreshMeta(), workspaceStore.refreshActiveFeed()]);
     } catch (err) {
       appStore.showError(err);
     }

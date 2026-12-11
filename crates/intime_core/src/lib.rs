@@ -360,8 +360,14 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
+pub const GEMINI_EMBEDDING_2_MODEL: &str = "gemini-embedding-2-preview";
+
 fn default_embedding_model() -> String {
-    "gemini-embedding-2-preview".to_string()
+    GEMINI_EMBEDDING_2_MODEL.to_string()
+}
+
+fn default_sync_server_url() -> String {
+    "http://127.0.0.1:8787".to_string()
 }
 
 /// Local Space settings persisted in `<Space_Folder>/settings.json` (excluded from sync_oplog).
@@ -385,6 +391,8 @@ pub struct SpaceSettings {
     pub embedding_api_keys: Vec<String>,
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
+    #[serde(default = "default_sync_server_url")]
+    pub sync_server_url: String,
 }
 
 impl Default for SpaceSettings {
@@ -405,6 +413,7 @@ impl Default for SpaceSettings {
             cache_limit_gb: 50,
             embedding_api_keys: Vec::new(),
             embedding_model: default_embedding_model(),
+            sync_server_url: default_sync_server_url(),
         }
     }
 }
@@ -749,6 +758,15 @@ pub struct SemanticEdgeDto {
     pub target_id: String,
     pub similarity: f64,
     pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingUpsertDto {
+    pub object_id: String,
+    pub model: String,
+    pub vector: Vec<f64>,
+    pub content_hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

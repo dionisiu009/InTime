@@ -1,10 +1,16 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { appStore } from '$lib/application/appStore.svelte';
   import { budgetStore } from '$lib/application/budgetStore.svelte';
   import { schedulerStore } from '$lib/application/schedulerStore.svelte';
   import { workspaceStore } from '$lib/application/workspaceStore.svelte';
   import { i18n, type Locale } from '$lib/i18n/index.svelte';
-  import { syncWorkspaceEmbeddings } from '$lib/infrastructure/embeddings';
+  import {
+    fetchServerEmbeddingStatus,
+    GEMINI_EMBEDDING_2_MODEL,
+    triggerServerEmbeddingsNow,
+    type ServerEmbeddingStatus,
+  } from '$lib/infrastructure/embeddings';
   import { ACCENT_SWATCHES, UI_ICONS } from '$lib/infrastructure/icons';
 
   let nickname = $state(appStore.settings.profileNickname);
@@ -12,11 +18,24 @@
   let currency = $state(appStore.settings.currency);
   let energyBudget = $state(appStore.settings.dailyEnergyBudget);
   let accentColor = $state(appStore.settings.accentColor);
-  let embeddingModel = $state(appStore.settings.embeddingModel ?? 'gemini-embedding-2-preview');
+  let syncServerUrl = $state(appStore.settings.syncServerUrl ?? 'http://127.0.0.1:8787');
+  let embeddingModel = GEMINI_EMBEDDING_2_MODEL;
   let embeddingKeys = $state<string[]>([...(appStore.settings.embeddingApiKeys ?? [])]);
   let newApiKey = $state('');
   let revealedKeys = $state<Set<number>>(new Set());
   let reindexing = $state(false);
+  let serverStatus = $state<ServerEmbeddingStatus | null>(null);
+
+  async function refreshServerStatus() {
+    serverStatus = await fetchServerEmbeddingStatus(
+      syncServerUrl,
+      appStore.settings.spaceId || 'default',
+    );
+  }
+
+  onMount(() => {
+    void refreshServerStatus();
+  });
 
   function addEmbeddingKey() {
     const trimmed = newApiKey.trim();
@@ -50,13 +69,24 @@
       await appStore.saveSettings({
         embeddingApiKeys: embeddingKeys,
         embeddingModel,
+        syncServerUrl,
       });
-      const res = await syncWorkspaceEmbeddings(
+      const res = await triggerServerEmbeddingsNow(
+        syncServerUrl,
+        appStore.settings.spaceId || 'default',
         workspaceStore.allObjects,
         embeddingKeys,
-        embeddingModel,
       );
-      appStore.showToast(i18n.t('settings.embeddings_synced', { count: res.indexed }));
+      await refreshServerStatus();
+      if (!res.online) {
+        appStore.showToast(i18n.t('settings.embeddings_offline'));
+      } else {
+        appStore.showToast(
+          i18n.t('settings.embeddings_synced', {
+            count: res.processed > 0 ? res.processed : res.pulled,
+          }),
+        );
+      }
     } finally {
       reindexing = false;
     }
@@ -81,6 +111,7 @@
       accentColor,
       embeddingModel,
       embeddingApiKeys: embeddingKeys,
+      syncServerUrl,
     });
     await budgetStore.load();
     appStore.activeModal = null;
@@ -194,24 +225,69 @@
         </span>
         <button
           type="button"
-          disabled={reindexing || embeddingKeys.length === 0}
+          disabled={reindexing}
           onclick={runReindex}
           class="rounded-[8px] bg-[var(--accent-tint)] text-[var(--accent)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-40"
         >
-          {reindexing ? i18n.t('settings.reindexing') : i18n.t('settings.reindex_embeddings')}
+          {reindexing ? i18n.t('settings.reindexing') : i18n.t('settings.reindex_now')}
         </button>
       </div>
 
       <label class="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
-        <span>{i18n.t('settings.embedding_model')}</span>
-        <select
-          bind:value={embeddingModel}
-          class="rounded-[9px] bg-[var(--bg-base)] border border-[var(--border-default)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-        >
-          <option value="gemini-embedding-2-preview">gemini-embedding-2-preview (768-dim multimodal)</option>
-          <option value="gemini-embedding-001">gemini-embedding-001 (fallback)</option>
-        </select>
+        <span>{i18n.t('settings.sync_server_url')}</span>
+        <div class="flex items-center gap-1.5">
+          <input
+            type="text"
+            bind:value={syncServerUrl}
+            onblur={() => void refreshServerStatus()}
+            placeholder="http://127.0.0.1:8787"
+            class="flex-1 min-w-0 rounded-[9px] bg-[var(--bg-base)] border border-[var(--border-default)] px-2.5 py-1.5 text-xs font-mono-num text-[var(--text-primary)]"
+          />
+          <button
+            type="button"
+            onclick={() => void refreshServerStatus()}
+            class="rounded-[9px] bg-[var(--bg-base)] border border-[var(--border-default)] hover:border-[var(--accent)] p-1.5 text-[var(--text-secondary)]"
+            aria-label="Refresh server status"
+          >
+            <UI_ICONS.RefreshCw size={13} />
+          </button>
+        </div>
       </label>
+
+      {#if serverStatus}
+        <div class="flex flex-wrap items-center gap-2 rounded-[9px] bg-[var(--bg-base)] border border-[var(--border-default)] px-2.5 py-1.5 text-[11px] font-mono-num">
+          <span
+            class="inline-flex items-center gap-1 font-medium {serverStatus.online
+              ? 'text-[#6BD968]'
+              : 'text-[#8E8E93]'}"
+          >
+            <span
+              class="h-2 w-2 rounded-full {serverStatus.online ? 'bg-[#6BD968]' : 'bg-[#6E6E73]'}"
+            ></span>
+            {serverStatus.online
+              ? i18n.t('settings.server_online')
+              : i18n.t('settings.server_offline')}
+          </span>
+          {#if serverStatus.online}
+            <span class="text-[var(--text-secondary)]">
+              {i18n.t('settings.server_queue_status', {
+                embedded: serverStatus.embeddedCount,
+                total: serverStatus.totalObjects,
+                pending: serverStatus.pendingCount,
+                healthy: serverStatus.healthyKeyCount,
+                keys: serverStatus.keyCount,
+              })}
+            </span>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
+        <span>{i18n.t('settings.embedding_model')}</span>
+        <div class="rounded-[9px] bg-[var(--bg-base)] border border-[var(--border-default)] px-2.5 py-1.5 text-xs font-mono-num text-[var(--text-primary)]">
+          gemini-embedding-2-preview (768-dim · 1h server debounce)
+        </div>
+      </div>
 
       <div class="flex flex-col gap-1.5">
         <span class="text-[11px] text-[var(--text-secondary)]">{i18n.t('settings.api_keys')}</span>

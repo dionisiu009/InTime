@@ -2,6 +2,7 @@
 members = [
     "crates/intime_core",
     "crates/intime_scheduler",
+    "crates/intime_server",
     "client/src-tauri",
 ]
 resolver = "2"

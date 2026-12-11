@@ -112,6 +112,7 @@ pub fn run() {
             commands::objects::list_all_object_relations,
             commands::objects::sync_object_mentions,
             commands::objects::upsert_object_embedding,
+            commands::objects::upsert_object_embeddings_batch,
             commands::objects::list_embedded_hashes,
             commands::objects::list_semantic_edges,
             commands::objects::list_project_gravities,

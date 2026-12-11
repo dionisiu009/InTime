@@ -17,6 +17,7 @@ import type {
   WorkspaceTab,
 } from '$lib/domain/types';
 import { i18n } from '$lib/i18n/index.svelte';
+import { pushObjectsToServer } from '$lib/infrastructure/embeddings';
 import { ipc, isTauriRuntime, type CreateObjectPayload, type UpdateObjectPayload } from '$lib/infrastructure/ipc';
 import { appStore } from './appStore.svelte';
 
@@ -39,6 +40,9 @@ class WorkspaceStore {
   collections = $state<CollectionDto[]>([]);
   archivedEntries = $state<TrashedOrArchivedEntry[]>([]);
   trashedEntries = $state<TrashedOrArchivedEntry[]>([]);
+
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingSyncDeletedIds = new Set<string>();
 
   tabs = $state<WorkspaceTab[]>([
     {
@@ -124,6 +128,29 @@ class WorkspaceStore {
       this.refreshActiveFeed(),
       this.refreshAllObjects(),
     ]);
+    this.scheduleServerSync();
+  }
+
+  scheduleServerSync(deletedId?: string): void {
+    if (!isTauriRuntime()) return;
+    if (deletedId) {
+      this.pendingSyncDeletedIds.add(deletedId);
+    }
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+    }
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
+      const deletedList = [...this.pendingSyncDeletedIds];
+      this.pendingSyncDeletedIds.clear();
+      void pushObjectsToServer(
+        appStore.settings.syncServerUrl,
+        appStore.settings.spaceId,
+        this.allObjects,
+        appStore.settings.embeddingApiKeys ?? [],
+        deletedList,
+      );
+    }, 1800);
   }
 
   getToolConfig(toolId: string): ToolConfigDto {
@@ -350,7 +377,8 @@ class WorkspaceStore {
   async createObject(payload: CreateObjectPayload): Promise<ObjectCardDto | null> {
     try {
       const created = await ipc.createObject(payload);
-      await Promise.all([this.refreshMeta(), this.refreshActiveFeed()]);
+      await Promise.all([this.refreshMeta(), this.refreshActiveFeed(), this.refreshAllObjects()]);
+      this.scheduleServerSync();
       return created;
     } catch (err) {
       appStore.showError(err);
@@ -361,7 +389,8 @@ class WorkspaceStore {
   async updateObject(payload: UpdateObjectPayload): Promise<ObjectCardDto | null> {
     try {
       const updated = await ipc.updateObject(payload);
-      await Promise.all([this.refreshMeta(), this.refreshActiveFeed()]);
+      await Promise.all([this.refreshMeta(), this.refreshActiveFeed(), this.refreshAllObjects()]);
+      this.scheduleServerSync();
       return updated;
     } catch (err) {
       appStore.showError(err);
@@ -372,10 +401,17 @@ class WorkspaceStore {
   async setTaskStatus(objectId: string, status: TaskStatus): Promise<void> {
     try {
       await ipc.updateTaskStatus(objectId, status);
-      await Promise.all([this.refreshMeta(), this.refreshActiveFeed()]);
+      await Promise.all([this.refreshMeta(), this.refreshActiveFeed(), this.refreshAllObjects()]);
+      this.scheduleServerSync();
     } catch (err) {
       appStore.showError(err);
     }
+  }
+
+  async deleteObjectFromDevice(objectId: string): Promise<void> {
+    await ipc.deleteObjectFromDevice(objectId);
+    await Promise.all([this.refreshMeta(), this.refreshActiveFeed(), this.refreshAllObjects()]);
+    this.scheduleServerSync(objectId);
   }
 
   async toggleHabitDay(objectId: string, dayIndex: number): Promise<void> {
