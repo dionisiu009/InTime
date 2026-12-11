@@ -33,6 +33,8 @@ class AppStore {
     sleepEndMin: 7 * 60,
     serverEndpointId: null,
     cacheLimitGb: 50,
+    embeddingApiKeys: [],
+    embeddingModel: 'gemini-embedding-2-preview',
   });
 
   showSpaceDrawer = $state(false);

@@ -6,10 +6,16 @@
   import { workspaceStore } from '$lib/application/workspaceStore.svelte';
   import {
     GraphSimulation,
+    type GraphEdge,
     type GraphNode,
   } from '$lib/domain/graphLayout';
-  import type { ObjectRelationEdgeDto } from '$lib/domain/types';
+  import type {
+    ObjectRelationEdgeDto,
+    ProjectGravityDto,
+    SemanticEdgeDto,
+  } from '$lib/domain/types';
   import { i18n } from '$lib/i18n/index.svelte';
+  import { syncWorkspaceEmbeddings } from '$lib/infrastructure/embeddings';
   import { UI_ICONS } from '$lib/infrastructure/icons';
   import { ipc, isTauriRuntime } from '$lib/infrastructure/ipc';
   import AppIcon from '$lib/presentation/common/AppIcon.svelte';
@@ -18,8 +24,11 @@
   let canvasEl: HTMLCanvasElement | undefined = $state();
 
   let relations = $state<ObjectRelationEdgeDto[]>([]);
+  let semanticEdges = $state<SemanticEdgeDto[]>([]);
+  let projectGravities = $state<ProjectGravityDto[]>([]);
   let isEmptyGraph = $state(false);
   let stats = $state({ projects: 0, objects: 0, edges: 0 });
+
   let hoveredSummary = $state<{
     id: string;
     title: string;
@@ -28,7 +37,16 @@
     projectTitle: string;
   } | null>(null);
 
-  // Synced DOM overlay descriptor list (updated only when graph structure changes, NOT every frame)
+  let selectedSemanticEdge = $state<{
+    edgeId: string;
+    sourceEntityId: string;
+    targetEntityId: string;
+    sourceTitle: string;
+    targetTitle: string;
+    similarity: number;
+    model: string;
+  } | null>(null);
+
   let overlayNodes = $state<
     {
       id: string;
@@ -60,7 +78,6 @@
     };
   }
 
-  // Mutable simulation & camera state (kept outside Svelte $state for 60 FPS zero-proxy physics)
   const sim = new GraphSimulation();
   let camX = 0;
   let camY = 0;
@@ -71,6 +88,7 @@
 
   let pixiApp: Application | null = null;
   let worldContainer: Container | null = null;
+  let auraGfx: Graphics | null = null;
   let edgeGfx: Graphics | null = null;
   let nodeGfx: Graphics | null = null;
   let fallbackCtx: CanvasRenderingContext2D | null = null;
@@ -86,6 +104,7 @@
   const activePointers = new Map<number, { x: number; y: number }>();
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
+  let didBackgroundEmbedSync = false;
 
   let lastFitNonce = graphSettingsStore.fitNonce;
   let lastRestartNonce = graphSettingsStore.restartNonce;
@@ -98,6 +117,21 @@
     }
     return map;
   });
+
+  const typeLabelsMap = $derived.by(() => ({
+    task: i18n.t('type.task'),
+    note: i18n.t('type.note'),
+    habit: i18n.t('type.habit'),
+    person: i18n.t('type.person'),
+    transaction: i18n.t('type.transaction'),
+    file: i18n.t('type.file'),
+    meeting: i18n.t('type.meeting'),
+    voice_note: i18n.t('type.voice_note'),
+    link: i18n.t('type.link'),
+    significant_date: i18n.t('type.significant_date'),
+    book: i18n.t('type.book'),
+    secret: i18n.t('type.secret'),
+  }));
 
   function hubScreenRadius(zoom: number): number {
     return Math.max(13, Math.min(25, 18.5 * Math.pow(Math.max(0.15, zoom), 0.45)));
@@ -142,15 +176,26 @@
     dirtyDraw = true;
   }
 
-  async function loadRelations(): Promise<void> {
+  async function loadGraphData(): Promise<void> {
     if (!isTauriRuntime()) {
       relations = [];
+      semanticEdges = [];
+      projectGravities = [];
       return;
     }
     try {
-      relations = await ipc.listAllObjectRelations();
+      const [rels, sems, gravs] = await Promise.all([
+        ipc.listAllObjectRelations(),
+        ipc.listSemanticEdges(0.68),
+        ipc.listProjectGravities(),
+      ]);
+      relations = rels;
+      semanticEdges = sems;
+      projectGravities = gravs;
     } catch {
       relations = [];
+      semanticEdges = [];
+      projectGravities = [];
     }
   }
 
@@ -160,12 +205,17 @@
         projects: workspaceStore.projects,
         objects: workspaceStore.allObjects,
         relations,
+        semanticEdges,
+        projectGravities,
         inboxLabel: i18n.t('graph.inbox_label'),
+        typeLabels: typeLabelsMap,
         showInbox: graphSettingsStore.showInbox,
         showCompleted: graphSettingsStore.showCompleted,
         showProjectLinks: graphSettingsStore.showProjectLinks,
         showSubprojectLinks: graphSettingsStore.showSubprojectLinks,
         showObjectLinks: graphSettingsStore.showObjectLinks,
+        showSemanticLinks: graphSettingsStore.showSemanticLinks,
+        similarityThreshold: graphSettingsStore.similarityThreshold,
       },
       preservePositions,
     );
@@ -187,12 +237,12 @@
 
     if (!centeredOnce && sim.nodes.length > 0) {
       centeredOnce = true;
-      // Warm up physics briefly so initial frame looks balanced, then fit to view
       for (let i = 0; i < 42; i++) {
         sim.step({
           repulsion: graphSettingsStore.repulsion,
           linkDistance: graphSettingsStore.linkDistance,
           centerGravity: graphSettingsStore.centerGravity,
+          goalGravityMode: graphSettingsStore.goalGravityMode,
         });
       }
       fitToScreen();
@@ -213,15 +263,148 @@
     return matched;
   }
 
+  function visibleSemanticIndices(activeId: string | null): Set<number> {
+    const out = new Set<number>();
+    if (!graphSettingsStore.showSemanticLinks) return out;
+    const hoverLens = graphSettingsStore.hoverLensMode;
+    const edges = sim.edges;
+
+    if (selectedSemanticEdge) {
+      const idx = edges.findIndex((e) => e.id === selectedSemanticEdge?.edgeId);
+      if (idx >= 0) out.add(idx);
+    }
+
+    if (!hoverLens) {
+      for (let i = 0; i < edges.length; i++) {
+        if (edges[i].kind === 'semantic') out.add(i);
+      }
+      return out;
+    }
+
+    if (activeId) {
+      const knn = sim.semanticNeighbors.get(activeId) ?? [];
+      for (let i = 0; i < Math.min(5, knn.length); i++) {
+        out.add(knn[i].edgeIdx);
+      }
+      return out;
+    }
+
+    // Idle Hover Lens mode: show strongest >= 0.90 edges + top-1 bridge per object >= 0.82
+    for (let i = 0; i < edges.length; i++) {
+      if (edges[i].kind === 'semantic' && edges[i].similarity >= 0.9) {
+        out.add(i);
+      }
+    }
+    for (const list of sim.semanticNeighbors.values()) {
+      if (list.length > 0 && list[0].similarity >= 0.82) {
+        out.add(list[0].edgeIdx);
+      }
+    }
+    return out;
+  }
+
+  function drawDashedLine(
+    g: Graphics,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    dashLen: number,
+    gapLen: number,
+    width: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+    const ux = dx / len;
+    const uy = dy / len;
+    const step = dashLen + gapLen;
+    let pos = 0;
+    while (pos < len) {
+      const end = Math.min(len, pos + dashLen);
+      g.moveTo(x1 + ux * pos, y1 + uy * pos)
+        .lineTo(x1 + ux * end, y1 + uy * end)
+        .stroke({ width, color, alpha });
+      pos += step;
+    }
+  }
+
+  function drawClusterAuras(g: Graphics): void {
+    g.clear();
+    if (!graphSettingsStore.showClusterAuras || !graphSettingsStore.showSemanticLinks) return;
+
+    const visited = new Set<string>();
+    const nodes = sim.nodes;
+    for (const n of nodes) {
+      if (n.kind !== 'object' || visited.has(n.id)) continue;
+      const semList = sim.semanticNeighbors.get(n.id);
+      if (!semList || semList.length === 0) continue;
+
+      // BFS component along semantic edges
+      const comp: GraphNode[] = [];
+      const stack = [n.id];
+      visited.add(n.id);
+      while (stack.length > 0) {
+        const curId = stack.pop()!;
+        const curNode = sim.nodeById.get(curId);
+        if (curNode) comp.push(curNode);
+        const neigh = sim.semanticNeighbors.get(curId) ?? [];
+        for (const item of neigh) {
+          if (!visited.has(item.neighborId)) {
+            visited.add(item.neighborId);
+            stack.push(item.neighborId);
+          }
+        }
+      }
+
+      if (comp.length < 2) continue;
+      let cx = 0;
+      let cy = 0;
+      for (const cn of comp) {
+        cx += cn.x;
+        cy += cn.y;
+      }
+      cx /= comp.length;
+      cy /= comp.length;
+
+      let maxR = 28;
+      for (const cn of comp) {
+        const d = Math.hypot(cn.x - cx, cn.y - cy);
+        if (d > maxR) maxR = d;
+      }
+      const radius = maxR + 42;
+      const col = comp[0].colorNum;
+      g.circle(cx, cy, radius).fill({ color: col, alpha: 0.045 });
+      g.circle(cx, cy, radius * 0.68).fill({ color: col, alpha: 0.035 });
+    }
+  }
+
   function drawScene(): void {
     const matchedIds = computeSearchMatchIds();
     const activeId = hoveredNodeId;
-    const activeNeighbors = activeId ? sim.adjacency.get(activeId) ?? null : null;
+    const visSem = visibleSemanticIndices(activeId);
+
+    const activeNeighbors = new Set<string>();
+    if (activeId) {
+      const adj = sim.adjacency.get(activeId);
+      if (adj) {
+        for (const nid of adj) activeNeighbors.add(nid);
+      }
+      for (const idx of visSem) {
+        const e = sim.edges[idx];
+        if (e.source === activeId) activeNeighbors.add(e.target);
+        if (e.target === activeId) activeNeighbors.add(e.source);
+      }
+    }
+
     const hasHighlight = Boolean(activeId || matchedIds);
 
     const isNodeHighlighted = (id: string): boolean => {
       if (activeId) {
-        return id === activeId || (activeNeighbors ? activeNeighbors.has(id) : false);
+        return id === activeId || activeNeighbors.has(id);
       }
       if (matchedIds) {
         return matchedIds.has(id);
@@ -229,12 +412,12 @@
       return true;
     };
 
-    const isEdgeHighlighted = (source: string, target: string): boolean => {
+    const isEdgeHighlighted = (edge: GraphEdge): boolean => {
       if (activeId) {
-        return source === activeId || target === activeId;
+        return edge.source === activeId || edge.target === activeId;
       }
       if (matchedIds) {
-        return matchedIds.has(source) || matchedIds.has(target);
+        return matchedIds.has(edge.source) || matchedIds.has(edge.target);
       }
       return true;
     };
@@ -244,10 +427,13 @@
     const invScale = 1 / Math.max(0.35, Math.min(2.2, camZoom));
     const projWorldRadius = hubScreenRadius(camZoom) / camZoom;
     const dotWorldBoost = camZoom < 0.48 ? Math.pow(0.48 / camZoom, 0.55) : 1;
+    const goalGravity = graphSettingsStore.goalGravityMode;
 
-    if (worldContainer && edgeGfx && nodeGfx) {
+    if (worldContainer && auraGfx && edgeGfx && nodeGfx) {
       worldContainer.position.set(camX, camY);
       worldContainer.scale.set(camZoom);
+
+      drawClusterAuras(auraGfx);
 
       edgeGfx.clear();
       const edges = sim.edges;
@@ -257,18 +443,43 @@
         const e = edges[i];
         const a = nodes[e.sourceIdx];
         const b = nodes[e.targetIdx];
-        const lit = isEdgeHighlighted(e.source, e.target);
 
+        if (e.kind === 'semantic') {
+          if (!visSem.has(i)) continue;
+          const isSelected = selectedSemanticEdge?.edgeId === e.id;
+          const lit = isEdgeHighlighted(e);
+          const simNorm = Math.max(0, Math.min(1, (e.similarity - 0.7) / 0.25));
+          const semAlpha = isSelected
+            ? 0.92
+            : lit
+              ? hasHighlight
+                ? 0.45 + simNorm * 0.42
+                : 0.15 + simNorm * 0.5
+              : 0.06;
+          const semWidth = (isSelected ? 2.1 : 0.95 + simNorm * 1.15) * invScale;
+          const semColor = isSelected ? 0xff7a00 : 0xa1a8b8;
+          drawDashedLine(
+            edgeGfx,
+            a.x,
+            a.y,
+            b.x,
+            b.y,
+            6 * invScale,
+            4.5 * invScale,
+            semWidth,
+            semColor,
+            semAlpha,
+          );
+          continue;
+        }
+
+        const lit = isEdgeHighlighted(e);
         let width = 1.0 * invScale;
         let alpha = baseEdgeAlpha;
 
         if (e.kind === 'subproject') {
           width = (lit && hasHighlight ? 2.2 : 1.35) * invScale;
-          alpha = lit
-            ? hasHighlight
-              ? 0.9
-              : Math.min(0.68, baseEdgeAlpha + 0.14)
-            : 0.07;
+          alpha = lit ? (hasHighlight ? 0.9 : Math.min(0.68, baseEdgeAlpha + 0.14)) : 0.07;
         } else if (e.kind === 'object_relation') {
           width = (lit && hasHighlight ? 2.0 : e.crossProject ? 1.3 : 1.1) * invScale;
           alpha = lit
@@ -277,13 +488,8 @@
               : Math.min(0.84, baseEdgeAlpha + (e.crossProject ? 0.24 : 0.14))
             : 0.065;
         } else {
-          // project_object
           width = (lit && hasHighlight ? 1.55 : 0.9) * invScale;
-          alpha = lit
-            ? hasHighlight
-              ? 0.8
-              : baseEdgeAlpha * 0.78
-            : 0.055;
+          alpha = lit ? (hasHighlight ? 0.8 : baseEdgeAlpha * 0.78) : 0.055;
         }
 
         if (e.kind === 'object_relation' && e.crossProject) {
@@ -308,7 +514,6 @@
 
       nodeGfx.clear();
 
-      // Draw object dots first, then project hubs on top
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.kind !== 'object') continue;
@@ -323,7 +528,8 @@
             .stroke({ width: 1.6 * invScale, color: n.colorNum, alpha: 0.85 });
         }
 
-        const fillAlpha = !lit ? 0.14 : n.completed ? 0.52 : 0.96;
+        const gravityDim = goalGravity && n.gravityScore < 0.32 ? 0.45 : 1.0;
+        const fillAlpha = (!lit ? 0.15 : n.completed ? 0.52 : 0.96) * gravityDim;
         nodeGfx.circle(n.x, n.y, r).fill({ color: n.colorNum, alpha: fillAlpha });
 
         if (n.completed) {
@@ -355,7 +561,6 @@
           });
       }
     } else if (fallbackCtx && canvasEl) {
-      // Safe Canvas2D fallback if WebGL isn't available
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const ctx = fallbackCtx;
       ctx.save();
@@ -365,18 +570,22 @@
       ctx.translate(camX, camY);
       ctx.scale(camZoom, camZoom);
 
-      for (const e of sim.edges) {
+      for (let i = 0; i < sim.edges.length; i++) {
+        const e = sim.edges[i];
+        if (e.kind === 'semantic' && !visSem.has(i)) continue;
         const a = sim.nodes[e.sourceIdx];
         const b = sim.nodes[e.targetIdx];
-        const lit = isEdgeHighlighted(e.source, e.target);
+        const lit = isEdgeHighlighted(e);
+        ctx.setLineDash(e.kind === 'semantic' ? [5 * invScale, 4 * invScale] : []);
         ctx.lineWidth = (e.kind === 'object_relation' ? 1.2 : 0.9) * invScale;
         ctx.globalAlpha = lit ? (hasHighlight ? 0.8 : baseEdgeAlpha) : 0.08;
-        ctx.strokeStyle = b.color;
+        ctx.strokeStyle = e.kind === 'semantic' ? '#94a3b8' : b.color;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
       }
+      ctx.setLineDash([]);
 
       for (const n of sim.nodes) {
         const lit = isNodeHighlighted(n.id);
@@ -406,14 +615,26 @@
   function updateScreenOverlays(
     matchedIds: Set<string> | null,
     activeId: string | null,
-    activeNeighbors: Set<string> | null,
+    activeNeighbors: Set<string>,
     hasHighlight: boolean,
   ): void {
     const dotSize = graphSettingsStore.nodeSize;
     const showLabels = graphSettingsStore.showLabels;
     const fadeThreshold = graphSettingsStore.labelFadeThreshold;
+    const fontPx = graphSettingsStore.fontSize;
     const hubRadiusPx = hubScreenRadius(camZoom);
     const iconScale = hubRadiusPx / 18.5;
+
+    interface LabelCandidate {
+      node: GraphNode;
+      sx: number;
+      sy: number;
+      opacity: number;
+      priority: number;
+      isPrimary: boolean;
+    }
+
+    const candidates: LabelCandidate[] = [];
 
     for (let i = 0; i < sim.nodes.length; i++) {
       const n = sim.nodes[i];
@@ -425,7 +646,7 @@
       const isLit = !hasHighlight
         ? true
         : activeId
-          ? n.id === activeId || (activeNeighbors ? activeNeighbors.has(n.id) : false)
+          ? n.id === activeId || activeNeighbors.has(n.id)
           : Boolean(matchedIds?.has(n.id));
 
       if (n.kind === 'project') {
@@ -436,47 +657,127 @@
           } else {
             badgeEl.style.display = 'flex';
             badgeEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${iconScale.toFixed(3)})`;
-            badgeEl.style.opacity = isLit ? '1' : '0.26';
+            badgeEl.style.opacity = isLit ? '1' : '0.22';
           }
         }
       }
 
       const labelEl = labelEls.get(n.id);
-      if (labelEl) {
-        if (!onScreen) {
-          labelEl.style.display = 'none';
-          continue;
-        }
+      if (!labelEl) continue;
 
-        let targetOpacity = 0;
-        if (isPrimary || (activeId && isLit)) {
-          targetOpacity = 1;
-        } else if (showLabels) {
-          if (n.kind === 'project') {
-            targetOpacity = Math.min(1, Math.max(0, (camZoom - 0.22) / 0.28));
-          } else {
-            targetOpacity = Math.min(1, Math.max(0, (camZoom - fadeThreshold) / 0.42));
-          }
-          if (!isLit) {
-            targetOpacity *= 0.16;
-          }
-        }
+      if (!onScreen) {
+        labelEl.style.display = 'none';
+        continue;
+      }
 
-        if (targetOpacity < 0.03) {
-          labelEl.style.display = 'none';
+      let targetOpacity = 0;
+      if (isPrimary || (activeId && isLit)) {
+        targetOpacity = 1;
+      } else if (showLabels) {
+        if (n.kind === 'project') {
+          targetOpacity = Math.min(1, Math.max(0, (camZoom - 0.22) / 0.28));
         } else {
-          const degBoost = n.kind === 'object' ? Math.min(2.6, Math.sqrt(n.degree) * 0.65) : 0;
-          const yOffset =
-            n.kind === 'project'
-              ? hubRadiusPx + 7
-              : (dotSize + degBoost) * Math.max(0.55, camZoom) + 6;
-          labelEl.style.display = 'block';
-          labelEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy + yOffset).toFixed(1)}px, 0) translate(-50%, 0)`;
-          labelEl.style.opacity = targetOpacity.toFixed(2);
-          labelEl.style.color = isPrimary ? '#FFFFFF' : n.kind === 'project' ? '#F5F5F5' : '#D4D4D8';
+          targetOpacity = Math.min(1, Math.max(0, (camZoom - fadeThreshold) / 0.42));
+        }
+        if (!isLit) {
+          targetOpacity *= 0.14;
         }
       }
+
+      if (targetOpacity < 0.03) {
+        labelEl.style.display = 'none';
+        continue;
+      }
+
+      const priority =
+        (isPrimary ? 1000 : 0) +
+        (activeId && isLit ? 500 : 0) +
+        (n.kind === 'project' ? 200 : 0) +
+        n.degree;
+
+      candidates.push({ node: n, sx, sy, opacity: targetOpacity, priority, isPrimary });
     }
+
+    // Label collision avoidance (prioritize hovered, projects, high-degree nodes)
+    candidates.sort((a, b) => b.priority - a.priority);
+    const placedBoxes: Array<{ l: number; r: number; t: number; b: number }> = [];
+
+    for (const c of candidates) {
+      const n = c.node;
+      const labelEl = labelEls.get(n.id);
+      if (!labelEl) continue;
+
+      const degBoost = n.kind === 'object' ? Math.min(2.6, Math.sqrt(n.degree) * 0.65) : 0;
+      const yOffset =
+        n.kind === 'project'
+          ? hubRadiusPx + 7
+          : (dotSize + degBoost) * Math.max(0.55, camZoom) + 6;
+      const lx = c.sx;
+      const ly = c.sy + yOffset;
+      const estW = Math.min(168, Math.max(36, n.title.length * fontPx * 0.56));
+      const estH = fontPx + 6;
+      const box = {
+        l: lx - estW * 0.5 - 3,
+        r: lx + estW * 0.5 + 3,
+        t: ly - 2,
+        b: ly + estH + 2,
+      };
+
+      const collides =
+        !c.isPrimary &&
+        !(activeId && activeNeighbors.has(n.id)) &&
+        placedBoxes.some(
+          (p) => !(box.r < p.l || box.l > p.r || box.b < p.t || box.t > p.b),
+        );
+
+      if (collides) {
+        labelEl.style.display = 'none';
+        continue;
+      }
+
+      placedBoxes.push(box);
+      labelEl.style.display = 'block';
+      labelEl.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(-50%, 0)`;
+      labelEl.style.opacity = c.opacity.toFixed(2);
+      labelEl.style.color = c.isPrimary ? '#FFFFFF' : n.kind === 'project' ? '#F5F5F5' : '#D4D4D8';
+    }
+  }
+
+  function pointToSegmentDist(
+    px: number,
+    py: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+  ): number {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const lenSq = vx * vx + vy * vy;
+    if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+    return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+  }
+
+  function findSemanticEdgeAt(wx: number, wy: number): GraphEdge | null {
+    if (!graphSettingsStore.showSemanticLinks) return null;
+    const visSem = visibleSemanticIndices(hoveredNodeId);
+    const maxDist = 11 / Math.max(0.45, camZoom);
+    let best: GraphEdge | null = null;
+    let bestDist = maxDist;
+
+    for (const idx of visSem) {
+      const e = sim.edges[idx];
+      if (!e || e.kind !== 'semantic') continue;
+      const a = sim.nodes[e.sourceIdx];
+      const b = sim.nodes[e.targetIdx];
+      const d = pointToSegmentDist(wx, wy, a.x, a.y, b.x, b.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
   }
 
   function startFrameLoop(): void {
@@ -488,6 +789,7 @@
           repulsion: graphSettingsStore.repulsion,
           linkDistance: graphSettingsStore.linkDistance,
           centerGravity: graphSettingsStore.centerGravity,
+          goalGravityMode: graphSettingsStore.goalGravityMode,
         });
         dirtyDraw = true;
       }
@@ -518,7 +820,8 @@
       dirtyDraw = true;
     }
     if (canvasEl) {
-      canvasEl.style.cursor = hit ? 'pointer' : isPanning ? 'grabbing' : 'grab';
+      const overEdge = !hit && Boolean(findSemanticEdgeAt(w.x, w.y));
+      canvasEl.style.cursor = hit || overEdge ? 'pointer' : isPanning ? 'grabbing' : 'grab';
     }
     return hit;
   }
@@ -630,6 +933,7 @@
     if (wasClick) {
       const hit = clickedNode ?? updateHoverFromPoint(sx, sy);
       if (hit) {
+        selectedSemanticEdge = null;
         if (hit.kind === 'object') {
           workspaceStore.openObjectEditor(hit.entityId);
         } else if (hit.projectId === 'inbox') {
@@ -637,6 +941,26 @@
           appStore.showRightDrawer = true;
         } else {
           workspaceStore.navigateTo({ kind: 'project', projectId: hit.projectId });
+        }
+      } else {
+        const w = screenToWorld(sx, sy);
+        const edgeHit = findSemanticEdgeAt(w.x, w.y);
+        if (edgeHit) {
+          const a = sim.nodes[edgeHit.sourceIdx];
+          const b = sim.nodes[edgeHit.targetIdx];
+          selectedSemanticEdge = {
+            edgeId: edgeHit.id,
+            sourceEntityId: a.entityId,
+            targetEntityId: b.entityId,
+            sourceTitle: a.title,
+            targetTitle: b.title,
+            similarity: edgeHit.similarity,
+            model: edgeHit.model ?? 'semantic',
+          };
+          dirtyDraw = true;
+        } else if (selectedSemanticEdge) {
+          selectedSemanticEdge = null;
+          dirtyDraw = true;
         }
       }
     } else if (canvasEl) {
@@ -663,7 +987,15 @@
     zoomBy(factor, sx, sy);
   }
 
-  // Re-sync data when workspace objects/projects or settings change
+  async function pinSelectedSemanticEdge(): Promise<void> {
+    if (!selectedSemanticEdge) return;
+    const { sourceEntityId, targetEntityId } = selectedSemanticEdge;
+    await ipc.pinSemanticEdge(sourceEntityId, targetEntityId);
+    selectedSemanticEdge = null;
+    await loadGraphData();
+    appStore.showToast(i18n.t('graph.edge_pinned'));
+  }
+
   $effect(() => {
     void workspaceStore.allObjects;
     void workspaceStore.projects;
@@ -672,14 +1004,20 @@
     void graphSettingsStore.showProjectLinks;
     void graphSettingsStore.showSubprojectLinks;
     void graphSettingsStore.showObjectLinks;
+    void graphSettingsStore.showSemanticLinks;
+    void graphSettingsStore.similarityThreshold;
     void relations;
+    void semanticEdges;
+    void projectGravities;
     rebuildGraph(true);
   });
 
-  // React to display & physics sliders in real time
   $effect(() => {
     void graphSettingsStore.searchQuery;
     void graphSettingsStore.showLabels;
+    void graphSettingsStore.hoverLensMode;
+    void graphSettingsStore.showClusterAuras;
+    void graphSettingsStore.goalGravityMode;
     void graphSettingsStore.nodeSize;
     void graphSettingsStore.fontSize;
     void graphSettingsStore.labelFadeThreshold;
@@ -691,6 +1029,7 @@
     void graphSettingsStore.repulsion;
     void graphSettingsStore.linkDistance;
     void graphSettingsStore.centerGravity;
+    void graphSettingsStore.goalGravityMode;
     sim.reheat(0.5);
   });
 
@@ -711,6 +1050,7 @@
           repulsion: graphSettingsStore.repulsion,
           linkDistance: graphSettingsStore.linkDistance,
           centerGravity: graphSettingsStore.centerGravity,
+          goalGravityMode: graphSettingsStore.goalGravityMode,
         });
       }
       fitToScreen();
@@ -729,7 +1069,7 @@
     }
 
     const initGraph = async () => {
-      await loadRelations();
+      await loadGraphData();
       if (disposed || !canvasEl || !containerEl) return;
 
       const app = new Application();
@@ -750,12 +1090,12 @@
         }
         pixiApp = app;
         worldContainer = new Container();
+        auraGfx = new Graphics();
         edgeGfx = new Graphics();
         nodeGfx = new Graphics();
-        worldContainer.addChild(edgeGfx, nodeGfx);
+        worldContainer.addChild(auraGfx, edgeGfx, nodeGfx);
         app.stage.addChild(worldContainer);
       } catch {
-        // Fallback cleanly to Canvas2D if WebGL is unavailable
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvasEl.width = Math.round(viewWidth * dpr);
         canvasEl.height = Math.round(viewHeight * dpr);
@@ -763,6 +1103,21 @@
       }
 
       rebuildGraph(true);
+
+      // Quietly compute cloud gemini-embedding-2 vectors in background if API keys are configured
+      const apiKeys = appStore.settings.embeddingApiKeys ?? [];
+      if (!didBackgroundEmbedSync && apiKeys.length > 0 && workspaceStore.allObjects.length > 0) {
+        didBackgroundEmbedSync = true;
+        void syncWorkspaceEmbeddings(
+          workspaceStore.allObjects,
+          apiKeys,
+          appStore.settings.embeddingModel ?? 'gemini-embedding-2-preview',
+        ).then((res) => {
+          if (!disposed && res.indexed > 0) {
+            void loadGraphData();
+          }
+        });
+      }
 
       observer = new ResizeObserver((entries) => {
         for (const entry of entries) {
@@ -808,6 +1163,7 @@
       pixiApp = null;
     }
     worldContainer = null;
+    auraGfx = null;
     edgeGfx = null;
     nodeGfx = null;
   });
@@ -828,7 +1184,7 @@
     onwheel={handleWheel}
   ></canvas>
 
-  <!-- Crisp Screen-Space Project Icons & Obsidian LOD Labels -->
+  <!-- Crisp Screen-Space Project Icons & Obsidian Collision-Free LOD Labels -->
   <div class="pointer-events-none absolute inset-0 overflow-hidden">
     {#each overlayNodes as node (node.id)}
       {#if node.kind === 'project'}
@@ -875,9 +1231,47 @@
     </div>
   {/if}
 
-  <!-- Bottom-left Graph Controls & Stats (safely left of bottom-right FAB) -->
+  <!-- Interactive Semantic Edge Card ("Схожість: 89%" + "Закріпити зв'язок") -->
+  {#if selectedSemanticEdge}
+    <div
+      class="absolute bottom-28 md:bottom-16 left-3 z-20 max-w-sm rounded-[14px] bg-[#161619]/95 border border-[var(--accent)]/50 p-3 shadow-2xl backdrop-blur-md flex flex-col gap-2"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11.5px] font-semibold text-[var(--accent)]">
+          {i18n.t('graph.similarity_pct', { pct: Math.round(selectedSemanticEdge.similarity * 100) })}
+        </span>
+        <span class="text-[10px] font-mono-num text-[var(--text-secondary)]">
+          {selectedSemanticEdge.model}
+        </span>
+        <button
+          type="button"
+          onclick={() => {
+            selectedSemanticEdge = null;
+            dirtyDraw = true;
+          }}
+          class="text-[var(--text-secondary)] hover:text-white"
+          aria-label={i18n.t('common.close')}
+        >
+          <UI_ICONS.X size={13} />
+        </button>
+      </div>
+      <p class="text-xs text-[var(--text-primary)] leading-snug">
+        {selectedSemanticEdge.sourceTitle} ↔ {selectedSemanticEdge.targetTitle}
+      </p>
+      <button
+        type="button"
+        onclick={() => void pinSelectedSemanticEdge()}
+        class="self-start inline-flex items-center gap-1.5 rounded-[9px] bg-[var(--accent)] text-[var(--on-accent)] px-3 py-1 text-xs font-semibold hover:brightness-110 transition-all"
+      >
+        <UI_ICONS.Pin size={12} />
+        <span>{i18n.t('graph.pin_semantic_edge')}</span>
+      </button>
+    </div>
+  {/if}
+
+  <!-- Bottom-left Graph Controls, Stats & Live Similarity Threshold Slider -->
   <div
-    class="absolute bottom-16 md:bottom-4 left-3 z-10 flex flex-wrap items-center gap-2"
+    class="absolute bottom-16 md:bottom-4 left-3 z-10 flex flex-wrap items-center gap-2 max-w-[82vw]"
   >
     <div
       class="flex items-center gap-0.5 rounded-full bg-[#141414]/88 border border-[var(--border-default)] p-1 backdrop-blur-sm"
@@ -920,9 +1314,29 @@
         edges: stats.edges,
       })}
     </div>
+
+    {#if graphSettingsStore.showSemanticLinks}
+      <label
+        class="flex items-center gap-2 rounded-full bg-[#141414]/88 border border-[var(--border-default)] px-3 py-1 text-[11px] backdrop-blur-sm"
+        title={i18n.t('graph.similarity_threshold')}
+      >
+        <span class="text-[var(--text-secondary)] hidden md:inline">{i18n.t('graph.similarity_threshold')}</span>
+        <input
+          type="range"
+          min="0.70"
+          max="0.95"
+          step="0.01"
+          bind:value={graphSettingsStore.similarityThreshold}
+          oninput={() => graphSettingsStore.save()}
+          class="w-20 accent-[var(--accent)] h-1"
+        />
+        <span class="font-mono-num text-[var(--accent)] w-8 text-right">
+          {graphSettingsStore.similarityThreshold.toFixed(2)}
+        </span>
+      </label>
+    {/if}
   </div>
 
-  <!-- Empty state -->
   {#if isEmptyGraph}
     <div class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
       <div class="max-w-xs text-center text-sm text-[var(--text-secondary)] rounded-2xl bg-[#121212] border border-[var(--border-default)] px-4 py-3">

@@ -5,6 +5,11 @@ export interface GraphSettingsSnapshot {
   showProjectLinks: boolean;
   showSubprojectLinks: boolean;
   showObjectLinks: boolean;
+  showSemanticLinks: boolean;
+  similarityThreshold: number;
+  hoverLensMode: boolean;
+  showClusterAuras: boolean;
+  goalGravityMode: boolean;
   showLabels: boolean;
   showCompleted: boolean;
   nodeSize: number;
@@ -21,6 +26,11 @@ const DEFAULTS: GraphSettingsSnapshot = {
   showProjectLinks: true,
   showSubprojectLinks: true,
   showObjectLinks: true,
+  showSemanticLinks: true,
+  similarityThreshold: 0.76,
+  hoverLensMode: true,
+  showClusterAuras: true,
+  goalGravityMode: false,
   showLabels: true,
   showCompleted: true,
   nodeSize: 5.5,
@@ -52,6 +62,11 @@ class GraphSettingsStore {
   showProjectLinks = $state(this.init.showProjectLinks);
   showSubprojectLinks = $state(this.init.showSubprojectLinks);
   showObjectLinks = $state(this.init.showObjectLinks);
+  showSemanticLinks = $state(this.init.showSemanticLinks);
+  similarityThreshold = $state(this.init.similarityThreshold);
+  hoverLensMode = $state(this.init.hoverLensMode);
+  showClusterAuras = $state(this.init.showClusterAuras);
+  goalGravityMode = $state(this.init.goalGravityMode);
   showLabels = $state(this.init.showLabels);
   showCompleted = $state(this.init.showCompleted);
   nodeSize = $state(this.init.nodeSize);
@@ -72,6 +87,11 @@ class GraphSettingsStore {
       showProjectLinks: this.showProjectLinks,
       showSubprojectLinks: this.showSubprojectLinks,
       showObjectLinks: this.showObjectLinks,
+      showSemanticLinks: this.showSemanticLinks,
+      similarityThreshold: this.similarityThreshold,
+      hoverLensMode: this.hoverLensMode,
+      showClusterAuras: this.showClusterAuras,
+      goalGravityMode: this.goalGravityMode,
       showLabels: this.showLabels,
       showCompleted: this.showCompleted,
       nodeSize: this.nodeSize,
@@ -103,6 +123,11 @@ class GraphSettingsStore {
     this.showProjectLinks = DEFAULTS.showProjectLinks;
     this.showSubprojectLinks = DEFAULTS.showSubprojectLinks;
     this.showObjectLinks = DEFAULTS.showObjectLinks;
+    this.showSemanticLinks = DEFAULTS.showSemanticLinks;
+    this.similarityThreshold = DEFAULTS.similarityThreshold;
+    this.hoverLensMode = DEFAULTS.hoverLensMode;
+    this.showClusterAuras = DEFAULTS.showClusterAuras;
+    this.goalGravityMode = DEFAULTS.goalGravityMode;
     this.showLabels = DEFAULTS.showLabels;
     this.showCompleted = DEFAULTS.showCompleted;
     this.nodeSize = DEFAULTS.nodeSize;

@@ -67,11 +67,12 @@ pub fn run() {
                 .unwrap_or_else(|_| std::path::PathBuf::from(".intime_data"));
             let (space_mgr, storage) = SpaceManager::open_or_init(&base_dir, "default")
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+            let initial_graph = storage.load_knowledge_graph().unwrap_or_else(|_| KnowledgeGraph::new());
 
             app.manage(AppState {
                 space: Mutex::new(space_mgr),
                 db: Mutex::new(storage),
-                graph: Arc::new(RwLock::new(KnowledgeGraph::new())),
+                graph: Arc::new(RwLock::new(initial_graph)),
             });
             Ok(())
         })
@@ -109,7 +110,15 @@ pub fn run() {
             commands::objects::unlink_object_relation,
             commands::objects::list_object_relations,
             commands::objects::list_all_object_relations,
+            commands::objects::sync_object_mentions,
+            commands::objects::upsert_object_embedding,
+            commands::objects::list_embedded_hashes,
+            commands::objects::list_semantic_edges,
+            commands::objects::list_project_gravities,
+            commands::objects::pin_semantic_edge,
             commands::objects::save_object_file,
+            // Benchmarks
+            commands::benchmarks::run_nfr_benchmarks,
             // Meta: Tags, Collections, Pinned, Buffer, Search
             commands::meta::list_tags,
             commands::meta::create_tag,

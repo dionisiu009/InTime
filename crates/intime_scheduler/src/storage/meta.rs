@@ -9,7 +9,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 
 use crate::scheduler::energy::{calibrate_k_err, PomodoroRecord};
-use crate::scheduler::scoring::SchedulableTask;
+use crate::scheduler::scoring::{SchedulableTask, TaskCashflow};
 
 use super::{map_sql_err, new_uuid, now_unix_ts, LocalStorage};
 
@@ -28,6 +28,7 @@ fn default_tool_visual(tool_id: &str) -> (&'static str, &'static str) {
         "focus" => ("timer", "#F5B731"),
         "budget" => ("wallet", "#6BD968"),
         "graph" => ("waypoints", "#A78BFA"),
+        "tests" => ("activity", "#38BDF8"),
         "search" => ("search", "#4B8BFF"),
         "unread_comments" => ("message-square-dot", "#38BDF8"),
         "archive" => ("archive", "#8E8E93"),
@@ -921,6 +922,25 @@ impl LocalStorage {
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_sql_err)?;
 
+        let mut tx_link_stmt = self
+            .conn
+            .prepare(
+                "SELECT bt.amount, bt.from_node_id, fn.kind, bt.to_node_id, tn.kind
+                 FROM object_relations r
+                 JOIN budget_transactions bt ON bt.object_id = CASE
+                     WHEN r.parent_id = ?1 THEN r.child_id
+                     ELSE r.parent_id
+                 END
+                 JOIN objects o ON o.id = bt.object_id
+                 JOIN budget_nodes fn ON fn.id = bt.from_node_id
+                 JOIN budget_nodes tn ON tn.id = bt.to_node_id
+                 WHERE (r.parent_id = ?1 OR r.child_id = ?1)
+                   AND o.deleted_at IS NULL
+                   AND (bt.is_planned = 1 OR bt.confirmed = 0)
+                   AND bt.amount > 0",
+            )
+            .map_err(map_sql_err)?;
+
         let mut out = Vec::with_capacity(raw.len());
         for (
             id,
@@ -939,6 +959,34 @@ impl LocalStorage {
         ) in raw
         {
             let tags = self.get_object_tags(&id)?;
+            let mut linked_expenses = Vec::new();
+            let mut linked_incomes = Vec::new();
+            let cf_rows = tx_link_stmt
+                .query_map(params![&id], |r| {
+                    Ok((
+                        r.get::<_, f64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(map_sql_err)?;
+            for cf in cf_rows {
+                let (amt, from_id, from_kind, to_id, to_kind) = cf.map_err(map_sql_err)?;
+                if from_kind == "account" {
+                    linked_expenses.push(TaskCashflow {
+                        account_id: from_id,
+                        amount: amt,
+                    });
+                }
+                if to_kind == "account" {
+                    linked_incomes.push(TaskCashflow {
+                        account_id: to_id,
+                        amount: amt,
+                    });
+                }
+            }
             out.push(SchedulableTask {
                 id,
                 title,
@@ -954,6 +1002,8 @@ impl LocalStorage {
                 energy_value: Some(energy_value),
                 project_id,
                 tag_ids: tags.into_iter().map(|t| t.id).collect(),
+                linked_expenses,
+                linked_incomes,
             });
         }
         Ok(out)

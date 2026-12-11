@@ -824,3 +824,64 @@ fn test_list_all_object_relations_for_graph() {
     assert!(edges.iter().any(|e| e.parent_id == a2.id && e.child_id == b1.id));
     assert!(!edges.iter().any(|e| e.child_id == deleted.id || e.parent_id == deleted.id));
 }
+
+#[test]
+fn test_wiki_mentions_semantic_edges_and_nfr_benchmarks() {
+    use intime_scheduler::benchmarks::run_all_nfr_benchmarks;
+
+    let mut storage = LocalStorage::open_in_memory().unwrap();
+    storage.seed_demo_if_empty().unwrap();
+
+    // 1. Auto-mention sync vs manual links
+    let all = storage
+        .list_objects(&intime_scheduler::storage::objects::ObjectQueryFilter::default())
+        .unwrap();
+    let note = all.iter().find(|o| o.object_type == ObjectType::Note).unwrap();
+    let t1 = all.iter().find(|o| o.object_type == ObjectType::Task).unwrap();
+    let t2 = all
+        .iter()
+        .find(|o| o.object_type == ObjectType::Task && o.id != t1.id)
+        .unwrap();
+
+    // Add t1 as manual, t2 as mention
+    storage.link_object_relation(&note.id, &t1.id).unwrap();
+    storage
+        .sync_object_mentions(&note.id, &[t1.id.clone(), t2.id.clone()])
+        .unwrap();
+    let rel1 = storage.list_object_relations(&note.id).unwrap();
+    assert!(rel1.children.iter().any(|c| c.id == t2.id));
+
+    // Remove all mentions from text -> t2 (mention) removed, t1 (manual) stays!
+    storage.sync_object_mentions(&note.id, &[]).unwrap();
+    let rel2 = storage.list_object_relations(&note.id).unwrap();
+    assert!(rel2.children.iter().any(|c| c.id == t1.id));
+    assert!(!rel2.children.iter().any(|c| c.id == t2.id));
+
+    // 2. Local-first multimodal semantic edges (e.g. PDF rack schema <-> homelab server / backup) + pin
+    let sem_edges = storage.list_semantic_edges(0.65).unwrap();
+    assert!(
+        !sem_edges.is_empty(),
+        "Expected demo workspace to expose semantic similarity edges"
+    );
+    let gravities = storage.list_project_gravities().unwrap();
+    assert!(!gravities.is_empty());
+
+    let first_sem = &sem_edges[0];
+    storage
+        .pin_semantic_edge(&first_sem.source_id, &first_sem.target_id)
+        .unwrap();
+    let sem_after = storage.list_semantic_edges(0.65).unwrap();
+    assert!(
+        !sem_after.iter().any(|e| {
+            (e.source_id == first_sem.source_id && e.target_id == first_sem.target_id)
+                || (e.source_id == first_sem.target_id && e.target_id == first_sem.source_id)
+        }),
+        "Pinned semantic edge should graduate to explicit structural relation"
+    );
+
+    // 3. NFR Benchmarks smoke check
+    let suite = run_all_nfr_benchmarks().unwrap();
+    assert_eq!(suite.csp_rows.len(), 3);
+    assert!(suite.csp_rows.iter().all(|r| r.hard_collisions == 0));
+    assert!(!suite.sqlite_rows.is_empty());
+}

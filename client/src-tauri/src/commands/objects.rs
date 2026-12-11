@@ -1,6 +1,7 @@
 use intime_core::{
     AppError, AppErrorCode, CommentDto, LinkStatus, ObjectCardDto, ObjectRelationEdgeDto,
-    ObjectRelationsDto, ProjectLinkEntry, TaskStatus, TrashedOrArchivedEntry,
+    ObjectRelationsDto, ProjectGravityDto, ProjectLinkEntry, SemanticEdgeDto, TaskStatus,
+    TrashedOrArchivedEntry,
 };
 use intime_scheduler::storage::objects::{
     CreateObjectInput, ObjectQueryFilter, UpdateObjectInput,
@@ -288,6 +289,81 @@ pub fn list_all_object_relations(
         .lock()
         .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
     db.list_all_object_relations()
+}
+
+#[tauri::command]
+pub fn sync_object_mentions(
+    state: State<'_, AppState>,
+    source_id: String,
+    target_ids: Vec<String>,
+) -> Result<(), AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.sync_object_mentions(&source_id, &target_ids)
+}
+
+#[tauri::command]
+pub fn upsert_object_embedding(
+    state: State<'_, AppState>,
+    object_id: String,
+    model: String,
+    vector: Vec<f64>,
+    content_hash: String,
+) -> Result<(), AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.upsert_object_embedding(&object_id, &model, &vector, &content_hash)
+}
+
+#[tauri::command]
+pub fn list_embedded_hashes(
+    state: State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, (String, String)>, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.list_embedded_hashes()
+}
+
+#[tauri::command]
+pub fn list_semantic_edges(
+    state: State<'_, AppState>,
+    min_similarity: f64,
+) -> Result<Vec<SemanticEdgeDto>, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.list_semantic_edges(min_similarity)
+}
+
+#[tauri::command]
+pub fn list_project_gravities(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProjectGravityDto>, AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.list_project_gravities()
+}
+
+#[tauri::command]
+pub fn pin_semantic_edge(
+    state: State<'_, AppState>,
+    source_id: String,
+    target_id: String,
+) -> Result<(), AppError> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+    db.pin_semantic_edge(&source_id, &target_id)
 }
 
 #[tauri::command]

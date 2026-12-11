@@ -135,6 +135,7 @@ class WorkspaceStore {
       focus: { toolId: 'focus', icon: 'timer', color: '#F5B731' },
       budget: { toolId: 'budget', icon: 'wallet', color: '#6BD968' },
       graph: { toolId: 'graph', icon: 'waypoints', color: '#A78BFA' },
+      tests: { toolId: 'tests', icon: 'activity', color: '#38BDF8' },
       unread_comments: { toolId: 'unread_comments', icon: 'message-square-dot', color: '#38BDF8' },
       archive: { toolId: 'archive', icon: 'archive', color: '#8E8E93' },
       trash: { toolId: 'trash', icon: 'trash-2', color: '#EF4444' },

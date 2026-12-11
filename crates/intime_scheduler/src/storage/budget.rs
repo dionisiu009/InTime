@@ -837,4 +837,22 @@ impl LocalStorage {
         }
         Ok(out)
     }
+
+    pub fn get_account_balances(&self) -> Result<HashMap<String, f64>, AppError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM budget_nodes WHERE kind = 'account'")
+            .map_err(map_sql_err)?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(map_sql_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_sql_err)?;
+        let mut map = HashMap::with_capacity(ids.len());
+        for id in ids {
+            let (actual, _) = self.compute_node_totals(&id, BudgetNodeKind::Account, None, None)?;
+            map.insert(id, actual);
+        }
+        Ok(map)
+    }
 }

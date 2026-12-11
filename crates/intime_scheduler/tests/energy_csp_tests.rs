@@ -5,7 +5,7 @@ use intime_scheduler::scheduler::drift::replan_remaining_day;
 use intime_scheduler::scheduler::energy::calculate_energy_delta;
 use intime_scheduler::scheduler::scoring::{
     classify_bucket, classify_date_tier, partition_and_score, DateTier, FilterBucket,
-    SchedulableTask,
+    SchedulableTask, TaskCashflow,
 };
 
 fn base_task(id: &str, title: &str) -> SchedulableTask {
@@ -24,6 +24,8 @@ fn base_task(id: &str, title: &str) -> SchedulableTask {
         energy_value: None,
         project_id: None,
         tag_ids: Vec::new(),
+        linked_expenses: Vec::new(),
+        linked_incomes: Vec::new(),
     }
 }
 
@@ -620,4 +622,84 @@ fn test_overdue_scheduled_yesterday_with_post_midnight_deadline_schedules_cleanl
         .expect("Overdue/carried-over Lotus walk should be placed on today's timeline");
     assert!(slot.start_minute >= 7 * 60 + 45);
     assert!(slot.end_minute <= 22 * 60 - 45);
+}
+
+#[test]
+fn test_budget_filter_and_income_before_expense_chain() {
+    use std::collections::HashMap;
+
+    let day_start = 1_700_000_000i64 - (1_700_000_000i64 % 86_400);
+    let now = day_start + 8 * 3600;
+    let mut balances = HashMap::new();
+    balances.insert("acc_mono".to_string(), 100.0);
+
+    let cfg = SchedulerConfig {
+        day_start_ts: day_start,
+        now_ts: now,
+        start_from_minute: 8 * 60,
+        daily_energy_budget: 20,
+        global_k_err: 1.0,
+        sigma_err: 0.0,
+        only_overdue_and_today: true,
+        account_balances: balances,
+        ..SchedulerConfig::default()
+    };
+
+    // 1. Expense task needs 500 UAH on acc_mono (currently only 100 UAH), NO income -> rejected InsufficientBudget
+    let mut unaffordable = base_task("exp_fail", "Buy GPU without income");
+    unaffordable.deadline_ts = Some(day_start + 18 * 3600);
+    unaffordable.duration_min = Some(30);
+    unaffordable.priority = 3;
+    unaffordable.linked_expenses.push(TaskCashflow {
+        account_id: "acc_mono".into(),
+        amount: 500.0,
+    });
+
+    let graph = KnowledgeGraph::new();
+    let res1 = solve_daily_schedule(&[unaffordable], &[], &graph, &cfg);
+    assert!(
+        res1.unscheduled
+            .iter()
+            .any(|u| u.object_id == "exp_fail" && u.code == UnscheduledCode::InsufficientBudget),
+        "Expense exceeding balance without planned income must be rejected with InsufficientBudget: {:?}",
+        res1.unscheduled
+    );
+
+    // 2. Expense task needs 500 UAH, and another task yields +600 UAH to acc_mono ->
+    //    income task MUST be placed strictly BEFORE expense task!
+    let mut expense = base_task("exp_ok", "Pay server hosting");
+    expense.deadline_ts = Some(day_start + 18 * 3600);
+    expense.duration_min = Some(30);
+    expense.priority = 3; // Higher priority than income, yet income must come first!
+    expense.linked_expenses.push(TaskCashflow {
+        account_id: "acc_mono".into(),
+        amount: 500.0,
+    });
+
+    let mut income = base_task("inc_ok", "Receive client invoice");
+    income.deadline_ts = Some(day_start + 20 * 3600);
+    income.duration_min = Some(45);
+    income.priority = 1;
+    income.linked_incomes.push(TaskCashflow {
+        account_id: "acc_mono".into(),
+        amount: 600.0,
+    });
+
+    let res2 = solve_daily_schedule(&[expense, income], &[], &graph, &cfg);
+    let inc_slot = res2
+        .slots
+        .iter()
+        .find(|s| s.ref_id.as_deref() == Some("inc_ok"))
+        .expect("Income task should be scheduled");
+    let exp_slot = res2
+        .slots
+        .iter()
+        .find(|s| s.ref_id.as_deref() == Some("exp_ok"))
+        .expect("Expense task should be scheduled after covering income");
+    assert!(
+        inc_slot.end_minute <= exp_slot.start_minute,
+        "Income task (ends {}) must finish before dependent expense task (starts {})",
+        inc_slot.end_minute,
+        exp_slot.start_minute
+    );
 }

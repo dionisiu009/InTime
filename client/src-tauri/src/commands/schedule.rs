@@ -58,6 +58,11 @@ pub fn generate_daily_schedule(
         .db
         .lock()
         .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+
+    let loaded_graph = db.load_knowledge_graph()?;
+    if let Ok(mut guard) = state.graph.write() {
+        *guard = loaded_graph;
+    }
     let graph = state
         .graph
         .read()
@@ -66,7 +71,8 @@ pub fn generate_daily_schedule(
     let records = db.list_pomodoro_records()?;
     let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
     let tasks = db.list_schedulable_tasks()?;
-    let cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
+    let mut cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
+    cfg.account_balances = db.get_account_balances()?;
 
     let res = solve_daily_schedule(&tasks, &[], &graph, &cfg);
     db.replace_schedule_slots(&res.slots)?;
@@ -86,6 +92,11 @@ pub fn replan_on_drift(
         .db
         .lock()
         .map_err(|_| AppError::new(AppErrorCode::LockPoisoned))?;
+
+    let loaded_graph = db.load_knowledge_graph()?;
+    if let Ok(mut guard) = state.graph.write() {
+        *guard = loaded_graph;
+    }
     let graph = state
         .graph
         .read()
@@ -95,7 +106,8 @@ pub fn replan_on_drift(
     let records = db.list_pomodoro_records()?;
     let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
     let tasks = db.list_schedulable_tasks()?;
-    let cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
+    let mut cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
+    cfg.account_balances = db.get_account_balances()?;
 
     let res = replan_remaining_day(&task_id, drift_minutes, &tasks, &existing, &graph, &cfg);
     db.replace_schedule_slots(&res.slots)?;

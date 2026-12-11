@@ -3,6 +3,12 @@ use intime_core::{EnergyKind, TaskStatus};
 use crate::graph::KnowledgeGraph;
 use crate::scheduler::energy::calculate_energy_delta;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskCashflow {
+    pub account_id: String,
+    pub amount: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct SchedulableTask {
     pub id: String,
@@ -19,6 +25,8 @@ pub struct SchedulableTask {
     pub energy_value: Option<i32>,
     pub project_id: Option<String>,
     pub tag_ids: Vec<String>,
+    pub linked_expenses: Vec<TaskCashflow>,
+    pub linked_incomes: Vec<TaskCashflow>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

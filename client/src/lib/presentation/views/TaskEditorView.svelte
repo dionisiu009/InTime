@@ -16,11 +16,13 @@
     formatEnergyDisplay,
     getEnergyMeta,
   } from '$lib/domain/energyLevels';
+  import { countMentionsOfTarget, parseWikiLinkMentions } from '$lib/domain/wikiLinks';
   import { i18n } from '$lib/i18n/index.svelte';
   import { getDefaultTypeColor, UI_ICONS } from '$lib/infrastructure/icons';
   import { getFileStreamUrl, ipc, isTauriRuntime } from '$lib/infrastructure/ipc';
   import AppIcon from '$lib/presentation/common/AppIcon.svelte';
   import EnergyIcon from '$lib/presentation/common/EnergyIcon.svelte';
+  import NoteRichEditor from '$lib/presentation/common/NoteRichEditor.svelte';
   import ObjectRelationsSection from '$lib/presentation/common/ObjectRelationsSection.svelte';
   import ProjectPickerDropdown from '$lib/presentation/common/ProjectPickerDropdown.svelte';
   import TomatoIcon from '$lib/presentation/common/TomatoIcon.svelte';
@@ -441,13 +443,40 @@
     if (!task) return;
     const textChanged = titleInput !== task.title || descInput !== task.description;
     if (textChanged) {
+      const descWasChanged = descInput !== task.description;
       await patchTask({
         id: task.id,
         title: titleInput,
         description: descInput,
       });
+      if (descWasChanged && isTauriRuntime()) {
+        const mentions = parseWikiLinkMentions(descInput, workspaceStore.allObjects, task.id);
+        await ipc.syncObjectMentions(task.id, [...mentions.keys()]);
+        relations = await ipc.listObjectRelations(task.id);
+      }
     }
   }
+
+  const childMentionCounts = $derived.by(() => {
+    const out: Record<string, number> = {};
+    if (!task) return out;
+    const mentions = parseWikiLinkMentions(descInput, workspaceStore.allObjects, task.id);
+    for (const [targetId, cnt] of mentions.entries()) {
+      out[targetId] = cnt;
+    }
+    return out;
+  });
+
+  const parentMentionCounts = $derived.by(() => {
+    const out: Record<string, number> = {};
+    if (!task) return out;
+    const curTarget = { id: task.id, title: titleInput || task.title };
+    for (const p of relations.parents) {
+      const cnt = countMentionsOfTarget(p.description, curTarget);
+      if (cnt > 0) out[p.id] = cnt;
+    }
+    return out;
+  });
 
   async function saveMetadataPatch(fields: Record<string, unknown>, extraProgress?: number) {
     if (!task) return;
@@ -1116,6 +1145,7 @@
         title={i18n.t('relations.parents')}
         items={relations.parents}
         currentProjectId={currentProjectKey}
+        mentionCounts={parentMentionCounts}
         onOpenObject={openRelatedObject}
         onUnlink={(p) => void unlinkParent(p)}
       />
@@ -1532,15 +1562,33 @@
         </button>
       </div>
 
-      <!-- 7. Description -->
-      <textarea
-        bind:value={descInput}
-        oninput={scheduleTextSave}
-        onblur={() => void flushTextSave()}
-        rows={3}
-        placeholder={descPlaceholder}
-        class="w-full bg-transparent text-[14.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[#555] resize-none focus:outline-none"
-      ></textarea>
+      <!-- 7. Description (Tiptap block editor with [[wiki links]] for Note; clean textarea for other types) -->
+      {#if task.type === 'note'}
+        <NoteRichEditor
+          value={descInput}
+          selfId={task.id}
+          allObjects={workspaceStore.allObjects}
+          placeholder={descPlaceholder}
+          onChange={(html) => {
+            descInput = html;
+            scheduleTextSave();
+          }}
+          onBlur={(html) => {
+            descInput = html;
+            void flushTextSave();
+          }}
+          onOpenLinkedObject={(targetId) => workspaceStore.openObjectEditor(targetId)}
+        />
+      {:else}
+        <textarea
+          bind:value={descInput}
+          oninput={scheduleTextSave}
+          onblur={() => void flushTextSave()}
+          rows={3}
+          placeholder={descPlaceholder}
+          class="w-full bg-transparent text-[14.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[#555] resize-none focus:outline-none"
+        ></textarea>
+      {/if}
 
       <!-- 8. Hierarchical Drag-and-Drop Editable Subtasks Card (Tasks only) -->
       {#snippet subtaskRow(sub: SubtaskNode, depth: number)}
@@ -1714,6 +1762,7 @@
           items={relations.children}
           currentProjectId={currentProjectKey}
           prioritizeCurrentProject={true}
+          mentionCounts={childMentionCounts}
           onOpenObject={openRelatedObject}
           onUnlink={(c) => void unlinkChild(c)}
         />

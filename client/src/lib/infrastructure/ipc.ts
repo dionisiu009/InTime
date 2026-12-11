@@ -10,6 +10,7 @@ import type {
   EnergyKind,
   LinkStatus,
   NavStateDto,
+  NfrBenchmarkSuiteDto,
   ObjectCardDto,
   ObjectRelationEdgeDto,
   ObjectRelationsDto,
@@ -18,10 +19,12 @@ import type {
   PinnedItemDto,
   PomodoroStatsDto,
   ProjectDto,
+  ProjectGravityDto,
   ProjectLinkEntry,
   ReminderInfo,
   ScheduleResultDto,
   ScheduleSlotDto,
+  SemanticEdgeDto,
   SpaceSettings,
   TagDto,
   TaskStatus,
@@ -184,6 +187,23 @@ export const ipc = {
     invokeCmd<ObjectRelationsDto>('list_object_relations', { objectId }),
   listAllObjectRelations: () =>
     invokeCmd<ObjectRelationEdgeDto[]>('list_all_object_relations'),
+  syncObjectMentions: (sourceId: string, targetIds: string[]) =>
+    invokeCmd<void>('sync_object_mentions', { sourceId, targetIds }),
+  upsertObjectEmbedding: (
+    objectId: string,
+    model: string,
+    vector: number[],
+    contentHash: string,
+  ) => invokeCmd<void>('upsert_object_embedding', { objectId, model, vector, contentHash }),
+  listEmbeddedHashes: () =>
+    invokeCmd<Record<string, [string, string]>>('list_embedded_hashes'),
+  listSemanticEdges: (minSimilarity: number) =>
+    invokeCmd<SemanticEdgeDto[]>('list_semantic_edges', { minSimilarity }),
+  listProjectGravities: () =>
+    invokeCmd<ProjectGravityDto[]>('list_project_gravities'),
+  pinSemanticEdge: (sourceId: string, targetId: string) =>
+    invokeCmd<void>('pin_semantic_edge', { sourceId, targetId }),
+  runNfrBenchmarks: () => invokeCmd<NfrBenchmarkSuiteDto>('run_nfr_benchmarks'),
   saveObjectFile: (objectId: string, fileName: string, bytes: number[]) =>
     invokeCmd<ObjectCardDto>('save_object_file', { objectId, fileName, bytes }),
 

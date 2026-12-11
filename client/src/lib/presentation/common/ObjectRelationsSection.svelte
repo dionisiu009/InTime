@@ -13,6 +13,7 @@
     items: ObjectCardDto[];
     currentProjectId: string;
     prioritizeCurrentProject?: boolean;
+    mentionCounts?: Record<string, number>;
     onOpenObject: (obj: ObjectCardDto) => void;
     onUnlink?: (obj: ObjectCardDto) => void;
   }
@@ -22,6 +23,7 @@
     items,
     currentProjectId,
     prioritizeCurrentProject = false,
+    mentionCounts = {},
     onOpenObject,
     onUnlink,
   }: Props = $props();
@@ -287,6 +289,15 @@
                     </span>
 
                     <span class="flex items-center gap-2 shrink-0">
+                      {#if (mentionCounts[obj.id] ?? 0) > 0}
+                        <span
+                          class="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-mono-num bg-[var(--accent-tint)] text-[var(--accent)]"
+                          title={i18n.t('editor.mentions_count', { count: mentionCounts[obj.id] })}
+                        >
+                          <UI_ICONS.Link2 size={10} />
+                          <span>{mentionCounts[obj.id]}</span>
+                        </span>
+                      {/if}
                       {#if obj.type === 'file' && typeof obj.metadata?.sizeLabel === 'string'}
                         <span class="text-[11px] font-mono-num text-[#8E8E93]">
                           {obj.metadata.sizeLabel}

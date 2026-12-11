@@ -1,3 +1,4 @@
+pub mod benchmarks;
 pub mod budget;
 pub mod meta;
 pub mod objects;

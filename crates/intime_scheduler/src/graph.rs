@@ -18,6 +18,7 @@ pub struct GraphEdge {
 }
 
 /// Резидентний орієнтований мультиграф знань (petgraph).
+#[derive(Debug, Clone)]
 pub struct KnowledgeGraph {
     graph: DiGraph<String, GraphEdge>,
     index_map: HashMap<String, NodeIndex>,

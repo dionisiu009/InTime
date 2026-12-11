@@ -1,9 +1,11 @@
+use std::collections::{HashMap, HashSet};
+
 use intime_core::{
     EnergyCurvePoint, EnergyKind, ScheduleResultDto, ScheduleSlotDto, SlotType, UnscheduledCode,
     UnscheduledItem,
 };
 
-use crate::graph::KnowledgeGraph;
+use crate::graph::{EdgeRelation, KnowledgeGraph};
 use crate::scheduler::energy::calculate_energy_delta;
 use crate::scheduler::scoring::{partition_and_score, DateTier, SchedulableTask, ScoredCandidate};
 
@@ -25,6 +27,7 @@ pub struct SchedulerConfig {
     pub global_k_err: f64,
     pub sigma_err: f64,
     pub only_overdue_and_today: bool,
+    pub account_balances: HashMap<String, f64>,
 }
 
 impl Default for SchedulerConfig {
@@ -47,6 +50,7 @@ impl Default for SchedulerConfig {
             global_k_err: 1.0,
             sigma_err: 0.10,
             only_overdue_and_today: false,
+            account_balances: HashMap::new(),
         }
     }
 }
@@ -544,6 +548,36 @@ pub fn solve_daily_schedule(
     let mut running_energy = initial_energy;
     let fatigue_threshold = ((config.daily_energy_budget as f64) * 0.25).ceil() as i32;
 
+    let mut effective_graph = graph.clone();
+    let mut account_balances = config.account_balances.clone();
+    let enforce_budget = !config.account_balances.is_empty();
+    let mut budget_deferred: HashSet<String> = HashSet::new();
+
+    if enforce_budget {
+        for fx in &partitioned.fixed_today {
+            if let Some(t) = tasks.iter().find(|item| item.id == fx.task_id) {
+                for inc in &t.linked_incomes {
+                    *account_balances.entry(inc.account_id.clone()).or_insert(0.0) += inc.amount;
+                }
+                for exp in &t.linked_expenses {
+                    *account_balances.entry(exp.account_id.clone()).or_insert(0.0) -= exp.amount;
+                }
+            }
+        }
+    }
+
+    let apply_task_cashflow = |balances: &mut HashMap<String, f64>, task: &SchedulableTask, sign: f64| {
+        if !enforce_budget {
+            return;
+        }
+        for inc in &task.linked_incomes {
+            *balances.entry(inc.account_id.clone()).or_insert(0.0) += sign * inc.amount;
+        }
+        for exp in &task.linked_expenses {
+            *balances.entry(exp.account_id.clone()).or_insert(0.0) -= sign * exp.amount;
+        }
+    };
+
     while !queue.is_empty() {
         // Auto-Lotus promotion: when running energy drops below 25% of daily budget,
         // if next item is heavy (bolt_2 / bolt_3) and there is an unplaced Lotus in queue,
@@ -567,7 +601,7 @@ pub fn solve_daily_schedule(
 
         // Ensure any prerequisite blocker still waiting in `queue` is scheduled first.
         for _ in 0..queue.len() {
-            let blockers = graph.blockers_of(&queue[pick_idx].task.id);
+            let blockers = effective_graph.blockers_of(&queue[pick_idx].task.id);
             if let Some(blocker_idx) = blockers.iter().find_map(|b_id| {
                 queue.iter().position(|c| c.task.id == *b_id)
             }) {
@@ -578,6 +612,82 @@ pub fn solve_daily_schedule(
         }
 
         let cand = queue.remove(pick_idx);
+
+        // Smart F_fin financial filter with automatic Planned Income -> Expense chaining:
+        // If linked unconfirmed expenses exceed current account balance, check if unplaced
+        // tasks with planned incomes on the same account can cover the shortfall and order them first.
+        if enforce_budget && !cand.task.linked_expenses.is_empty() {
+            let mut req_by_acc: HashMap<String, f64> = HashMap::new();
+            for exp in &cand.task.linked_expenses {
+                *req_by_acc.entry(exp.account_id.clone()).or_insert(0.0) += exp.amount;
+            }
+            for inc in &cand.task.linked_incomes {
+                *req_by_acc.entry(inc.account_id.clone()).or_insert(0.0) -= inc.amount;
+            }
+
+            let mut helper_ids: Vec<String> = Vec::new();
+            let mut budget_shortfall = false;
+
+            for (acc_id, needed) in req_by_acc {
+                if needed <= 1e-6 {
+                    continue;
+                }
+                let cur_bal = *account_balances.get(&acc_id).unwrap_or(&0.0);
+                if cur_bal + 1e-6 >= needed {
+                    continue;
+                }
+                let mut deficit = needed - cur_bal;
+                for other in &queue {
+                    let contrib: f64 = other
+                        .task
+                        .linked_incomes
+                        .iter()
+                        .filter(|i| i.account_id == acc_id)
+                        .map(|i| i.amount)
+                        .sum();
+                    if contrib > 0.0 {
+                        helper_ids.push(other.task.id.clone());
+                        deficit -= contrib;
+                        if deficit <= 1e-6 {
+                            break;
+                        }
+                    }
+                }
+                if deficit > 1e-6 {
+                    budget_shortfall = true;
+                    break;
+                }
+            }
+
+            if budget_shortfall {
+                unscheduled.push(UnscheduledItem {
+                    object_id: cand.task.id.clone(),
+                    title: cand.task.title.clone(),
+                    code: UnscheduledCode::InsufficientBudget,
+                    energy_delta: cand.energy_delta,
+                    duration_min: cand.duration_min,
+                });
+                continue;
+            }
+
+            if !helper_ids.is_empty() && !budget_deferred.contains(&cand.task.id) {
+                budget_deferred.insert(cand.task.id.clone());
+                for hid in helper_ids {
+                    effective_graph.add_edge(&hid, &cand.task.id, EdgeRelation::Blocks, 1.0);
+                }
+                queue.push(cand);
+                continue;
+            } else if !helper_ids.is_empty() {
+                unscheduled.push(UnscheduledItem {
+                    object_id: cand.task.id.clone(),
+                    title: cand.task.title.clone(),
+                    code: UnscheduledCode::InsufficientBudget,
+                    energy_delta: cand.energy_delta,
+                    duration_min: cand.duration_min,
+                });
+                continue;
+            }
+        }
 
         // Burnout protection (Section 9.4 step 4):
         // Future tasks (Echelons 3..6) with Bolt2/Bolt3 cannot be scheduled today if remaining energy <= 0.
@@ -595,7 +705,7 @@ pub fn solve_daily_schedule(
             continue;
         }
 
-        let dep_min_q = match blocker_min_start_q(&cand, graph, &placed_soft, &hard_slots) {
+        let dep_min_q = match blocker_min_start_q(&cand, &effective_graph, &placed_soft, &hard_slots) {
             Ok(q) => q.max(start_floor_q),
             Err(code) => {
                 unscheduled.push(UnscheduledItem {
@@ -668,6 +778,7 @@ pub fn solve_daily_schedule(
             let end_q = start_q + needed_q;
             mark_range(&mut grid, start_q, end_q, CellOwner::Soft(idx));
             running_energy += cand.energy_delta;
+            apply_task_cashflow(&mut account_balances, &cand.task, 1.0);
             placed_soft.push(PlacedSoft {
                 slot_id: format!("slot-{}", cand.task.id),
                 candidate: cand,
@@ -720,6 +831,8 @@ pub fn solve_daily_schedule(
                     let new_eq = new_sq + needed_q;
                     mark_range(&mut grid, new_sq, new_eq, CellOwner::Soft(ev_idx));
                     running_energy = running_energy - evicted.energy_delta + cand.energy_delta;
+                    apply_task_cashflow(&mut account_balances, &evicted.candidate.task, -1.0);
+                    apply_task_cashflow(&mut account_balances, &cand.task, 1.0);
                     let buf = cand.buffer_min;
                     let edelta = cand.energy_delta;
                     placed_soft[ev_idx] = PlacedSoft {
@@ -805,6 +918,7 @@ pub fn solve_daily_schedule(
 
                 if remaining_min == 0 && !temp_parts.is_empty() {
                     grid = temp_grid;
+                    apply_task_cashflow(&mut account_balances, &cand.task, 1.0);
                     for part in temp_parts {
                         running_energy += part.energy_delta;
                         placed_soft.push(part);

@@ -15,6 +15,7 @@ where
     Deserialize::deserialize(deserializer).map(Some)
 }
 
+use crate::graph::{EdgeRelation, KnowledgeGraph};
 use crate::scheduler::energy::calculate_energy_delta;
 
 use super::{map_sql_err, new_uuid, now_unix_ts, LocalStorage};
@@ -1283,8 +1284,9 @@ impl LocalStorage {
         let now = now_unix_ts();
         self.conn
             .execute(
-                "INSERT OR IGNORE INTO object_relations (parent_id, child_id, created_at)
-                 VALUES (?1, ?2, ?3)",
+                "INSERT INTO object_relations (parent_id, child_id, source, created_at)
+                 VALUES (?1, ?2, 'manual', ?3)
+                 ON CONFLICT(parent_id, child_id) DO UPDATE SET source = 'manual'",
                 params![parent_id, child_id, now],
             )
             .map_err(map_sql_err)?;
@@ -1295,6 +1297,100 @@ impl LocalStorage {
             )
             .map_err(map_sql_err)?;
         Ok(())
+    }
+
+    pub fn sync_object_mentions(
+        &self,
+        source_id: &str,
+        mentioned_target_ids: &[String],
+    ) -> Result<(), AppError> {
+        let now = now_unix_ts();
+        let tx = self.conn.unchecked_transaction().map_err(map_sql_err)?;
+        {
+            let mut desired: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            for tid in mentioned_target_ids {
+                let t = tid.trim();
+                if !t.is_empty() && t != source_id {
+                    desired.insert(t);
+                }
+            }
+
+            let mut existing_stmt = tx
+                .prepare("SELECT child_id FROM object_relations WHERE parent_id = ?1 AND source = 'mention'")
+                .map_err(map_sql_err)?;
+            let existing_mentions: Vec<String> = existing_stmt
+                .query_map(params![source_id], |r| r.get(0))
+                .map_err(map_sql_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_sql_err)?;
+
+            for old_child in existing_mentions {
+                if !desired.contains(old_child.as_str()) {
+                    tx.execute(
+                        "DELETE FROM object_relations WHERE parent_id = ?1 AND child_id = ?2 AND source = 'mention'",
+                        params![source_id, old_child],
+                    )
+                    .map_err(map_sql_err)?;
+                    tx.execute(
+                        "DELETE FROM graph_edges WHERE source_id = ?1 AND target_id = ?2 AND relation_type = 'References'",
+                        params![source_id, old_child],
+                    )
+                    .map_err(map_sql_err)?;
+                }
+            }
+
+            for target_id in desired {
+                tx.execute(
+                    "INSERT OR IGNORE INTO object_relations (parent_id, child_id, source, created_at)
+                     VALUES (?1, ?2, 'mention', ?3)",
+                    params![source_id, target_id, now],
+                )
+                .map_err(map_sql_err)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO graph_edges (source_id, target_id, relation_type, w_sem)
+                     VALUES (?1, ?2, 'References', 0.85)",
+                    params![source_id, target_id],
+                )
+                .map_err(map_sql_err)?;
+            }
+        }
+        tx.commit().map_err(map_sql_err)?;
+        Ok(())
+    }
+
+    pub fn load_knowledge_graph(&self) -> Result<KnowledgeGraph, AppError> {
+        let mut kg = KnowledgeGraph::new();
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT g.source_id, g.target_id, g.relation_type, g.w_sem
+                 FROM graph_edges g
+                 JOIN objects s ON s.id = g.source_id
+                 JOIN objects t ON t.id = g.target_id
+                 WHERE s.deleted_at IS NULL AND t.deleted_at IS NULL",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, f64>(3)?,
+                ))
+            })
+            .map_err(map_sql_err)?;
+        for row in rows {
+            let (src, dst, rel_str, weight) = row.map_err(map_sql_err)?;
+            let rel = match rel_str.as_str() {
+                "Blocks" => EdgeRelation::Blocks,
+                "DependsOn" => EdgeRelation::DependsOn,
+                "GoalAligned" => EdgeRelation::GoalAligned,
+                _ => EdgeRelation::References,
+            };
+            kg.add_edge(&src, &dst, rel, weight);
+        }
+        Ok(kg)
     }
 
     pub fn unlink_object_relation(&self, parent_id: &str, child_id: &str) -> Result<(), AppError> {

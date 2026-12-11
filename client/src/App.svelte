@@ -14,6 +14,7 @@
   import BudgetView from '$lib/presentation/views/BudgetView.svelte';
   import GraphView from '$lib/presentation/views/GraphView.svelte';
   import SearchView from '$lib/presentation/views/SearchView.svelte';
+  import TestsBenchmarkView from '$lib/presentation/views/TestsBenchmarkView.svelte';
   import TaskEditorView from '$lib/presentation/views/TaskEditorView.svelte';
   import CreateObjectModal from '$lib/presentation/modals/CreateObjectModal.svelte';
   import ObjectDetailModal from '$lib/presentation/modals/ObjectDetailModal.svelte';
@@ -53,6 +54,8 @@
       <BudgetView />
     {:else if target?.kind === 'tool' && target.toolId === 'graph'}
       <GraphView />
+    {:else if target?.kind === 'tool' && target.toolId === 'tests'}
+      <TestsBenchmarkView />
     {:else if target?.kind === 'tool' && target.toolId === 'search'}
       <SearchView />
     {:else if target?.kind === 'tool' && target.toolId === 'archive'}

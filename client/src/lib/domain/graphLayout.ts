@@ -1,7 +1,15 @@
-import type { ObjectCardDto, ObjectRelationEdgeDto, ObjectType, ProjectDto } from './types';
+import type {
+  ObjectCardDto,
+  ObjectRelationEdgeDto,
+  ObjectType,
+  ProjectDto,
+  ProjectGravityDto,
+  SemanticEdgeDto,
+} from './types';
+import { deriveDisplayTitle } from './wikiLinks';
 
 export type GraphNodeKind = 'project' | 'object';
-export type GraphEdgeKind = 'subproject' | 'project_object' | 'object_relation';
+export type GraphEdgeKind = 'subproject' | 'project_object' | 'object_relation' | 'semantic';
 
 export interface GraphNode {
   id: string;
@@ -15,6 +23,8 @@ export interface GraphNode {
   colorNum: number;
   completed: boolean;
   degree: number;
+  closestProjectId?: string;
+  gravityScore: number;
   x: number;
   y: number;
   vx: number;
@@ -30,6 +40,8 @@ export interface GraphEdge {
   targetIdx: number;
   kind: GraphEdgeKind;
   crossProject: boolean;
+  similarity: number;
+  model?: string;
   colorNum: number;
   sourceColorNum: number;
   targetColorNum: number;
@@ -39,18 +51,24 @@ export interface GraphBuildInput {
   projects: ProjectDto[];
   objects: ObjectCardDto[];
   relations: ObjectRelationEdgeDto[];
+  semanticEdges: SemanticEdgeDto[];
+  projectGravities: ProjectGravityDto[];
   inboxLabel: string;
+  typeLabels: Record<string, string>;
   showInbox: boolean;
   showCompleted: boolean;
   showProjectLinks: boolean;
   showSubprojectLinks: boolean;
   showObjectLinks: boolean;
+  showSemanticLinks: boolean;
+  similarityThreshold: number;
 }
 
 export interface PhysicsParams {
   repulsion: number;
   linkDistance: number;
   centerGravity: number;
+  goalGravityMode?: boolean;
 }
 
 const DEFAULT_PROJECT_COLOR = '#FF7A00';
@@ -81,6 +99,8 @@ export class GraphSimulation {
   nodes: GraphNode[] = [];
   edges: GraphEdge[] = [];
   adjacency: Map<string, Set<string>> = new Map();
+  semanticNeighbors: Map<string, Array<{ neighborId: string; similarity: number; edgeIdx: number }>> =
+    new Map();
   nodeById: Map<string, GraphNode> = new Map();
   projectCount = 0;
   objectCount = 0;
@@ -99,6 +119,11 @@ export class GraphSimulation {
       projectMap.set(p.id, p);
     }
 
+    const gravityMap = new Map<string, ProjectGravityDto>();
+    for (const g of input.projectGravities) {
+      gravityMap.set(g.objectId, g);
+    }
+
     const filteredObjects = input.objects.filter((obj) => {
       const pid = obj.projectId || 'inbox';
       if (!input.showInbox && pid === 'inbox') return false;
@@ -112,7 +137,6 @@ export class GraphSimulation {
     const nextNodes: GraphNode[] = [];
     const nextNodeById = new Map<string, GraphNode>();
 
-    // Seed project hubs on an evenly distributed golden-angle ring
     const totalHubs = input.projects.length + (hasInboxObjects ? 1 : 0);
     const hubRingRadius = totalHubs <= 1 ? 0 : Math.max(150, 95 * Math.sqrt(totalHubs));
 
@@ -136,6 +160,7 @@ export class GraphSimulation {
         colorNum,
         completed: false,
         degree: 0,
+        gravityScore: 1,
         x,
         y,
         vx: 0,
@@ -161,6 +186,7 @@ export class GraphSimulation {
         colorNum: parseHexColor(INBOX_COLOR, 0x8e8e93),
         completed: false,
         degree: 0,
+        gravityScore: 1,
         x: old ? old.x : Math.cos(angle) * hubRingRadius,
         y: old ? old.y : Math.sin(angle) * hubRingRadius,
         vx: 0,
@@ -171,14 +197,12 @@ export class GraphSimulation {
       nextNodeById.set(id, node);
     }
 
-    // Track index within each project to place object dots in a neat radial cluster around their hub
     const clusterCounter = new Map<string, number>();
 
     for (const obj of filteredObjects) {
       const pid = obj.projectId || 'inbox';
       const proj = projectMap.get(pid);
       const projNode = nextNodeById.get(`proj:${pid}`);
-      // Color of each object dot strictly matches its owning project's color (neutral gray for Inbox)
       const color = pid === 'inbox' ? INBOX_COLOR : proj?.color || DEFAULT_PROJECT_COLOR;
       const colorNum = parseHexColor(color, 0x8e8e93);
 
@@ -195,11 +219,14 @@ export class GraphSimulation {
       } else {
         const baseX = projNode ? projNode.x : 0;
         const baseY = projNode ? projNode.y : 0;
-        const theta = cIdx * 2.3999632 + hashSeed(obj.id) * 0.6; // golden angle
+        const theta = cIdx * 2.3999632 + hashSeed(obj.id) * 0.6;
         const r = 46 + 14 * Math.sqrt(cIdx + 1);
         x = baseX + Math.cos(theta) * r;
         y = baseY + Math.sin(theta) * r;
       }
+
+      const grav = gravityMap.get(obj.id);
+      const displayTitle = deriveDisplayTitle(obj, input.typeLabels[obj.type] ?? obj.type, 4);
 
       const node: GraphNode = {
         id,
@@ -207,11 +234,13 @@ export class GraphSimulation {
         entityId: obj.id,
         projectId: pid,
         objectType: obj.type,
-        title: obj.title || '...',
+        title: displayTitle,
         color,
         colorNum,
         completed: obj.type === 'task' && obj.task?.status === 'done',
         degree: 0,
+        closestProjectId: grav?.projectId,
+        gravityScore: grav?.similarity ?? 0.5,
         x,
         y,
         vx: 0,
@@ -227,7 +256,12 @@ export class GraphSimulation {
 
     const nextEdges: GraphEdge[] = [];
     const seenEdgeKeys = new Set<string>();
+    const seenStructuralPairs = new Set<string>();
     const nextAdjacency = new Map<string, Set<string>>();
+    const nextSemNeighbors = new Map<
+      string,
+      Array<{ neighborId: string; similarity: number; edgeIdx: number }>
+    >();
 
     const addAdj = (a: string, b: string) => {
       let sa = nextAdjacency.get(a);
@@ -249,13 +283,21 @@ export class GraphSimulation {
       bId: string,
       kind: GraphEdgeKind,
       crossProject: boolean,
-    ) => {
-      if (aId === bId) return;
+      similarity = 1.0,
+      model?: string,
+    ): number | null => {
+      if (aId === bId) return null;
       const aIdx = indexById.get(aId);
       const bIdx = indexById.get(bId);
-      if (aIdx === undefined || bIdx === undefined) return;
-      const key = `${kind}:${aId < bId ? `${aId}|${bId}` : `${bId}|${aId}`}`;
-      if (seenEdgeKeys.has(key)) return;
+      if (aIdx === undefined || bIdx === undefined) return null;
+      const pairKey = aId < bId ? `${aId}|${bId}` : `${bId}|${aId}`;
+      const key = `${kind}:${pairKey}`;
+      if (seenEdgeKeys.has(key)) return null;
+      if (kind !== 'semantic') {
+        seenStructuralPairs.add(pairKey);
+      } else if (seenStructuralPairs.has(pairKey)) {
+        return null;
+      }
       seenEdgeKeys.add(key);
 
       const aNode = nextNodes[aIdx];
@@ -264,6 +306,7 @@ export class GraphSimulation {
       bNode.degree += 1;
       addAdj(aId, bId);
 
+      const edgeIdx = nextEdges.length;
       nextEdges.push({
         id: key,
         source: aId,
@@ -272,10 +315,13 @@ export class GraphSimulation {
         targetIdx: bIdx,
         kind,
         crossProject,
+        similarity,
+        model,
         colorNum: aNode.colorNum,
         sourceColorNum: aNode.colorNum,
         targetColorNum: bNode.colorNum,
       });
+      return edgeIdx;
     };
 
     // 1. Subproject hierarchy links
@@ -299,7 +345,7 @@ export class GraphSimulation {
       }
     }
 
-    // 3. Object <-> Object M:N links (intra-project & cross-project bridges)
+    // 3. Explicit Object <-> Object M:N links
     if (input.showObjectLinks) {
       for (const rel of input.relations) {
         const aId = `obj:${rel.parentId}`;
@@ -312,18 +358,51 @@ export class GraphSimulation {
       }
     }
 
+    // 4. Latent AI Semantic Links (gemini-embedding-2 / local-semantic-768)
+    if (input.showSemanticLinks) {
+      for (const se of input.semanticEdges) {
+        if (se.similarity < input.similarityThreshold) continue;
+        const aId = `obj:${se.sourceId}`;
+        const bId = `obj:${se.targetId}`;
+        const aNode = nextNodeById.get(aId);
+        const bNode = nextNodeById.get(bId);
+        if (aNode && bNode) {
+          const edgeIdx = pushEdge(
+            aId,
+            bId,
+            'semantic',
+            aNode.projectId !== bNode.projectId,
+            se.similarity,
+            se.model,
+          );
+          if (edgeIdx !== null) {
+            const listA = nextSemNeighbors.get(aId) ?? [];
+            listA.push({ neighborId: bId, similarity: se.similarity, edgeIdx });
+            nextSemNeighbors.set(aId, listA);
+
+            const listB = nextSemNeighbors.get(bId) ?? [];
+            listB.push({ neighborId: aId, similarity: se.similarity, edgeIdx });
+            nextSemNeighbors.set(bId, listB);
+          }
+        }
+      }
+      for (const list of nextSemNeighbors.values()) {
+        list.sort((x, y) => y.similarity - x.similarity);
+      }
+    }
+
     this.nodes = nextNodes;
     this.edges = nextEdges;
     this.nodeById = nextNodeById;
     this.adjacency = nextAdjacency;
+    this.semanticNeighbors = nextSemNeighbors;
     this.projectCount = totalHubs;
     this.objectCount = filteredObjects.length;
 
-    // Gentle reheat if new nodes appeared or zero positions preserved
     if (!preservePositions || prevPos.size === 0) {
       this.alpha = 1.0;
     } else if (prevPos.size !== nextNodes.length) {
-      this.alpha = Math.max(this.alpha, 0.55);
+      this.alpha = Math.max(this.alpha, 0.45);
     }
   }
 
@@ -345,8 +424,9 @@ export class GraphSimulation {
     const repulsion = params.repulsion;
     const linkDist = params.linkDistance;
     const gravity = params.centerGravity;
+    const goalGravity = Boolean(params.goalGravityMode);
 
-    // 1. Pairwise Coulomb repulsion (project hubs repel more strongly so clusters spread cleanly)
+    // 1. Pairwise Coulomb repulsion
     for (let i = 0; i < nLen; i++) {
       const a = nodes[i];
       const aWeight = a.kind === 'project' ? 2.6 : 1.0;
@@ -360,7 +440,6 @@ export class GraphSimulation {
           dy = 0.1;
           distSq = dx * dx + dy * dy;
         }
-        // Cutoff far-away object-object interactions only when node count is very large for 60 FPS
         if (nLen > 600 && distSq > 420_000 && a.kind === 'object' && b.kind === 'object') {
           continue;
         }
@@ -394,11 +473,14 @@ export class GraphSimulation {
       let targetLen = linkDist;
       let stiffness = 0.12;
       if (e.kind === 'project_object') {
-        targetLen = linkDist * 0.78;
-        stiffness = 0.15;
+        targetLen = linkDist * (goalGravity ? 0.95 : 0.78);
+        stiffness = goalGravity ? 0.08 : 0.15;
       } else if (e.kind === 'subproject') {
         targetLen = linkDist * 1.45;
         stiffness = 0.11;
+      } else if (e.kind === 'semantic') {
+        targetLen = linkDist * 1.35;
+        stiffness = 0.028 * e.similarity;
       } else if (e.crossProject) {
         targetLen = linkDist * 1.55;
         stiffness = 0.055;
@@ -423,7 +505,22 @@ export class GraphSimulation {
       }
     }
 
-    // 3. Center gravity + damping + velocity cap
+    // 3. Goal Gravity Mode (S_sem pulls relevant objects toward their semantic project hub)
+    if (goalGravity) {
+      for (let i = 0; i < nLen; i++) {
+        const n = nodes[i];
+        if (n.kind !== 'object' || n.pinned || !n.closestProjectId) continue;
+        const hub = this.nodeById.get(`proj:${n.closestProjectId}`);
+        if (!hub) continue;
+        const dx = hub.x - n.x;
+        const dy = hub.y - n.y;
+        const strength = (n.gravityScore > 0.3 ? n.gravityScore * 0.055 : 0.004) * alpha;
+        n.vx += dx * strength;
+        n.vy += dy * strength;
+      }
+    }
+
+    // 4. Center gravity + damping + velocity cap
     const damping = 0.82;
     const maxSpeed = 18;
     for (let i = 0; i < nLen; i++) {
@@ -454,7 +551,6 @@ export class GraphSimulation {
   }
 
   findNodeAt(worldX: number, worldY: number, zoom: number, dotSize: number): GraphNode | null {
-    // Check projects first (larger interactive hub targets)
     const projHitRadius = Math.max(20, 20 / Math.max(0.65, zoom));
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const n = this.nodes[i];
@@ -466,7 +562,6 @@ export class GraphSimulation {
       }
     }
 
-    // Check object dots with generous comfortable hit padding
     const dotHitPad = Math.max(9, 10 / Math.max(0.55, zoom));
     let closest: GraphNode | null = null;
     let bestDistSq = Number.POSITIVE_INFINITY;

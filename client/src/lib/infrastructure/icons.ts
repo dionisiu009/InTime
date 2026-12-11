@@ -291,6 +291,7 @@ export function getDefaultTypeColor(type: ObjectType): string {
 }
 
 export const UI_ICONS = {
+  Activity,
   AlarmClock,
   Archive,
   ArrowLeft,
@@ -320,6 +321,7 @@ export const UI_ICONS = {
   Inbox,
   Landmark,
   Layers,
+  Link2,
   ListChecks,
   Lock,
   Maximize2,

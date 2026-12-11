@@ -28,6 +28,12 @@ impl SpaceManager {
 
         settings.space_id = space_id.to_string();
         settings.space_path = space_dir.to_string_lossy().to_string();
+        if settings.embedding_api_keys.is_empty() {
+            let bootstrapped = Self::load_keys_from_env();
+            if !bootstrapped.is_empty() {
+                settings.embedding_api_keys = bootstrapped;
+            }
+        }
         Self::write_settings_file(&settings_path, &settings)?;
 
         let db_path = space_dir.join("intime.db");
@@ -50,6 +56,37 @@ impl SpaceManager {
         Self::write_settings_file(&settings_path, &next)?;
         self.settings = next.clone();
         Ok(next)
+    }
+
+    fn load_keys_from_env() -> Vec<String> {
+        let mut raw_val = std::env::var("GEMINI_API_KEYS").ok();
+        if raw_val.is_none() {
+            if let Ok(mut dir) = std::env::current_dir() {
+                for _ in 0..4 {
+                    let candidate = dir.join(".env.local");
+                    if candidate.exists() {
+                        if let Ok(contents) = fs::read_to_string(&candidate) {
+                            for line in contents.lines() {
+                                let trimmed = line.trim();
+                                if let Some(rest) = trimmed.strip_prefix("GEMINI_API_KEYS=") {
+                                    raw_val = Some(rest.trim().trim_matches('"').trim_matches('\'').to_string());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if raw_val.is_some() || !dir.pop() {
+                        break;
+                    }
+                }
+            }
+        }
+        raw_val
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     fn write_settings_file(path: &Path, settings: &SpaceSettings) -> Result<(), AppError> {

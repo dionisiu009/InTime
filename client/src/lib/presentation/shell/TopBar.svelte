@@ -585,6 +585,10 @@
             ['showProjectLinks', 'graph.show_project_links'],
             ['showObjectLinks', 'graph.show_object_links'],
             ['showSubprojectLinks', 'graph.show_subproject_links'],
+            ['showSemanticLinks', 'graph.show_semantic_links'],
+            ['hoverLensMode', 'graph.hover_lens'],
+            ['showClusterAuras', 'graph.cluster_auras'],
+            ['goalGravityMode', 'graph.goal_gravity'],
             ['showInbox', 'graph.show_inbox'],
             ['showCompleted', 'graph.show_completed'],
           ] as const as [prop, labelKey]}

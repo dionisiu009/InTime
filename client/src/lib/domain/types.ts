@@ -20,7 +20,11 @@ export type LinkStatus = 'active' | 'archived' | 'trashed';
 export type BudgetNodeKind = 'income' | 'account' | 'goal' | 'expense' | 'debt' | 'debt_in' | 'debt_out';
 export type BufferOperation = 'cut' | 'copy';
 export type PinnedEntityType = 'object' | 'object_type' | 'tool' | 'project' | 'tag' | 'collection';
-export type UnscheduledCode = 'InsufficientTime' | 'InsufficientEnergy' | 'DeadlineConflict';
+export type UnscheduledCode =
+  | 'InsufficientTime'
+  | 'InsufficientEnergy'
+  | 'DeadlineConflict'
+  | 'InsufficientBudget';
 export type SlotType = 'fixed_event' | 'habit' | 'task' | 'lotus' | 'sleep' | 'buffer';
 
 export type AppErrorCode =
@@ -50,6 +54,8 @@ export interface SpaceSettings {
   sleepEndMin: number;
   serverEndpointId: string | null;
   cacheLimitGb: number;
+  embeddingApiKeys?: string[];
+  embeddingModel?: string;
 }
 
 export interface ReminderInfo {
@@ -180,6 +186,48 @@ export interface ObjectRelationsDto {
 export interface ObjectRelationEdgeDto {
   parentId: string;
   childId: string;
+}
+
+export interface SemanticEdgeDto {
+  sourceId: string;
+  targetId: string;
+  similarity: number;
+  model: string;
+}
+
+export interface ProjectGravityDto {
+  objectId: string;
+  projectId: string;
+  similarity: number;
+}
+
+export interface CspBenchmarkRowDto {
+  taskCount: number;
+  horizonDays: number;
+  elapsedMs: number;
+  hardCollisions: number;
+  fragmentationPct: number;
+  minDayEnergy: number;
+  minEveningEnergy: number;
+  placedCount: number;
+  lotusCount: number;
+  passed: boolean;
+}
+
+export interface SqliteBenchmarkRowDto {
+  operation: string;
+  iterations: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  opsPerSec: number;
+  passed: boolean;
+}
+
+export interface NfrBenchmarkSuiteDto {
+  cspRows: CspBenchmarkRowDto[];
+  sqliteRows: SqliteBenchmarkRowDto[];
 }
 
 export interface CollectionDto {
@@ -328,6 +376,7 @@ export type ToolId =
   | 'focus'
   | 'budget'
   | 'graph'
+  | 'tests'
   | 'search'
   | 'unread_comments'
   | 'archive'

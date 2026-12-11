@@ -310,6 +310,7 @@ pub enum UnscheduledCode {
     InsufficientTime,
     InsufficientEnergy,
     DeadlineConflict,
+    InsufficientBudget,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -359,6 +360,10 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
+fn default_embedding_model() -> String {
+    "gemini-embedding-2-preview".to_string()
+}
+
 /// Local Space settings persisted in `<Space_Folder>/settings.json` (excluded from sync_oplog).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -376,6 +381,10 @@ pub struct SpaceSettings {
     pub sleep_end_min: u16,
     pub server_endpoint_id: Option<String>,
     pub cache_limit_gb: u32,
+    #[serde(default)]
+    pub embedding_api_keys: Vec<String>,
+    #[serde(default = "default_embedding_model")]
+    pub embedding_model: String,
 }
 
 impl Default for SpaceSettings {
@@ -394,6 +403,8 @@ impl Default for SpaceSettings {
             sleep_end_min: 7 * 60,
             server_endpoint_id: None,
             cache_limit_gb: 50,
+            embedding_api_keys: Vec::new(),
+            embedding_model: default_embedding_model(),
         }
     }
 }
@@ -729,6 +740,58 @@ pub struct ScheduleResultDto {
     pub initial_energy: i32,
     pub remaining_energy: i32,
     pub unscheduled: Vec<UnscheduledItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticEdgeDto {
+    pub source_id: String,
+    pub target_id: String,
+    pub similarity: f64,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGravityDto {
+    pub object_id: String,
+    pub project_id: String,
+    pub similarity: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CspBenchmarkRowDto {
+    pub task_count: usize,
+    pub horizon_days: usize,
+    pub elapsed_ms: f64,
+    pub hard_collisions: usize,
+    pub fragmentation_pct: f64,
+    pub min_day_energy: i32,
+    pub min_evening_energy: i32,
+    pub placed_count: usize,
+    pub lotus_count: usize,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteBenchmarkRowDto {
+    pub operation: String,
+    pub iterations: usize,
+    pub avg_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub ops_per_sec: f64,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NfrBenchmarkSuiteDto {
+    pub csp_rows: Vec<CspBenchmarkRowDto>,
+    pub sqlite_rows: Vec<SqliteBenchmarkRowDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

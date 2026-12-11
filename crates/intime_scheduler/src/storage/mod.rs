@@ -1,4 +1,5 @@
 pub mod budget;
+pub mod embeddings;
 pub mod meta;
 pub mod objects;
 pub mod projects;
@@ -86,6 +87,20 @@ impl LocalStorage {
              INSERT OR IGNORE INTO object_relations (parent_id, child_id, created_at)
              SELECT parent_object_id, id, created_at FROM objects
              WHERE parent_object_id IS NOT NULL AND deleted_at IS NULL;",
+        );
+        let _ = conn.execute(
+            "ALTER TABLE object_relations ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'",
+            [],
+        );
+        let _ = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS object_embeddings (
+                 object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+                 model TEXT NOT NULL,
+                 dim INTEGER NOT NULL,
+                 vector_json TEXT NOT NULL,
+                 content_hash TEXT NOT NULL DEFAULT '',
+                 updated_at INTEGER NOT NULL DEFAULT 0
+             );",
         );
         // Clean up any legacy duplicate active project links and deleted-project orphans.
         let _ = conn.execute(
@@ -238,9 +253,10 @@ impl LocalStorage {
             ("focus", "timer", "#F5B731", 3),
             ("budget", "wallet", "#6BD968", 4),
             ("graph", "waypoints", "#A78BFA", 5),
-            ("unread_comments", "message-square-dot", "#38BDF8", 6),
-            ("archive", "archive", "#8E8E93", 7),
-            ("trash", "trash-2", "#EF4444", 8),
+            ("tests", "activity", "#38BDF8", 6),
+            ("unread_comments", "message-square-dot", "#38BDF8", 7),
+            ("archive", "archive", "#8E8E93", 8),
+            ("trash", "trash-2", "#EF4444", 9),
         ];
         for (id, icon, color, order) in default_tools {
             self.conn

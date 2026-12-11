@@ -4,6 +4,7 @@
   import { budgetStore } from '$lib/application/budgetStore.svelte';
   import { workspaceStore } from '$lib/application/workspaceStore.svelte';
   import { formatScheduledRange, formatZoneDate, getPriorityTitleClass } from '$lib/domain/dateColors';
+  import { extractPlainText } from '$lib/domain/wikiLinks';
   import { i18n } from '$lib/i18n/index.svelte';
   import { getDefaultTypeColor, UI_ICONS } from '$lib/infrastructure/icons';
   import { setCompactDragImage } from '$lib/infrastructure/dragGhost';
@@ -624,7 +625,7 @@
 
           {#if showDetails && object.description && object.type !== 'voice_note'}
             <p class="text-[12.5px] text-[var(--text-secondary)] {viewMode === 'medium' ? 'line-clamp-1' : 'line-clamp-3'}">
-              {object.description}
+              {extractPlainText(object.description)}
             </p>
           {/if}
 

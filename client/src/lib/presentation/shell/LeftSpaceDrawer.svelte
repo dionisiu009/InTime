@@ -23,7 +23,7 @@
     'secret',
   ];
 
-  const TOOL_IDS = ['search', 'tasks', 'focus', 'budget', 'graph', 'unread_comments', 'archive', 'trash'] as const;
+  const TOOL_IDS = ['search', 'tasks', 'focus', 'budget', 'graph', 'tests', 'unread_comments', 'archive', 'trash'] as const;
 
   let openSections = $state({
     projects: true,
