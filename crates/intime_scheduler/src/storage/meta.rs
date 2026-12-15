@@ -758,8 +758,8 @@ impl LocalStorage {
                 .prepare(
                     "INSERT INTO schedule_slots (
                         id, start_minute, end_minute, slot_type, ref_id, title,
-                        is_hard, buffer_after_minutes, energy_kind, energy_delta, project_id
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        is_hard, buffer_after_minutes, energy_kind, energy_delta, project_id, parent_object_id
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )
                 .map_err(map_sql_err)?;
             for s in slots {
@@ -770,6 +770,7 @@ impl LocalStorage {
                     SlotType::Lotus => "lotus",
                     SlotType::Sleep => "sleep",
                     SlotType::Buffer => "buffer",
+                    SlotType::ProjectContainer => "project_container",
                 };
                 stmt.execute(params![
                     s.id,
@@ -783,6 +784,7 @@ impl LocalStorage {
                     s.energy_kind.as_str(),
                     s.energy_delta,
                     s.project_id,
+                    s.parent_object_id,
                 ])
                 .map_err(map_sql_err)?;
             }
@@ -820,7 +822,10 @@ impl LocalStorage {
                 .map_err(map_sql_err)?;
             let mut seen_objects: HashSet<&str> = HashSet::new();
             for s in slots {
-                if s.slot_type == SlotType::Sleep || s.is_hard {
+                if s.slot_type == SlotType::Sleep
+                    || s.slot_type == SlotType::ProjectContainer
+                    || s.is_hard
+                {
                     continue;
                 }
                 let Some(ref obj_id) = s.ref_id else {
@@ -849,7 +854,7 @@ impl LocalStorage {
             .conn
             .prepare(
                 "SELECT id, start_minute, end_minute, slot_type, ref_id, title,
-                        is_hard, buffer_after_minutes, energy_kind, energy_delta, project_id
+                        is_hard, buffer_after_minutes, energy_kind, energy_delta, project_id, parent_object_id
                  FROM schedule_slots ORDER BY start_minute ASC",
             )
             .map_err(map_sql_err)?;
@@ -862,6 +867,7 @@ impl LocalStorage {
                     "lotus" => SlotType::Lotus,
                     "sleep" => SlotType::Sleep,
                     "buffer" => SlotType::Buffer,
+                    "project_container" => SlotType::ProjectContainer,
                     _ => SlotType::Task,
                 };
                 let ek: String = r.get(8)?;
@@ -877,6 +883,7 @@ impl LocalStorage {
                     energy_kind: EnergyKind::from_str(&ek),
                     energy_delta: r.get(9)?,
                     project_id: r.get(10)?,
+                    parent_object_id: r.get(11)?,
                 })
             })
             .map_err(map_sql_err)?;
@@ -891,7 +898,8 @@ impl LocalStorage {
                         t.has_fixed_time, t.scheduled_start_ts, t.scheduled_end_ts,
                         t.duration_min, t.energy_kind, t.energy_value,
                         (SELECT po.project_id FROM project_objects po
-                         WHERE po.object_id = o.id AND po.link_status = 'active' LIMIT 1)
+                         WHERE po.object_id = o.id AND po.link_status = 'active' LIMIT 1),
+                        COALESCE(o.parent_object_id, t.parent_task_id)
                  FROM objects o
                  JOIN tasks_ext t ON t.object_id = o.id
                  WHERE o.type = 'task' AND o.deleted_at IS NULL",
@@ -916,6 +924,7 @@ impl LocalStorage {
                     EnergyKind::from_str(&ek_str),
                     r.get::<_, i32>(11)?,
                     r.get::<_, Option<String>>(12)?,
+                    r.get::<_, Option<String>>(13)?,
                 ))
             })
             .map_err(map_sql_err)?
@@ -956,6 +965,7 @@ impl LocalStorage {
             energy_kind,
             energy_value,
             project_id,
+            parent_object_id,
         ) in raw
         {
             let tags = self.get_object_tags(&id)?;
@@ -1001,6 +1011,7 @@ impl LocalStorage {
                 energy_kind,
                 energy_value: Some(energy_value),
                 project_id,
+                parent_object_id,
                 tag_ids: tags.into_iter().map(|t| t.id).collect(),
                 linked_expenses,
                 linked_incomes,

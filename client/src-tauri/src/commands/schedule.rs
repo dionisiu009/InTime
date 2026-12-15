@@ -1,5 +1,6 @@
 use intime_core::{
-    AppError, AppErrorCode, PomodoroStatsDto, ScheduleResultDto, ScheduleSlotDto,
+    active_project_window, AppError, AppErrorCode, PomodoroStatsDto, ProjectDto,
+    ScheduleResultDto, ScheduleSlotDto,
 };
 use intime_scheduler::scheduler::csp::{solve_daily_schedule, SchedulerConfig};
 use intime_scheduler::scheduler::drift::replan_remaining_day;
@@ -29,14 +30,39 @@ fn build_scheduler_config(
     cfg.now_ts = now;
     cfg.sleep_start_min = space.settings.sleep_start_min;
     cfg.sleep_end_min = space.settings.sleep_end_min;
-    cfg.wake_buffer_min = 45;
-    cfg.sleep_buffer_min = 45;
-    cfg.start_from_minute = snapped_now.max(space.settings.sleep_end_min.saturating_add(cfg.wake_buffer_min));
-    cfg.daily_energy_budget = space.settings.daily_energy_budget;
+    cfg.sleep_enabled = !space.settings.sleep_hidden_today;
+    cfg.wake_buffer_min = if cfg.sleep_enabled {
+        space.settings.morning_ritual_min.clamp(15, 60)
+    } else {
+        0
+    };
+    cfg.sleep_buffer_min = if cfg.sleep_enabled {
+        space.settings.evening_ritual_min.clamp(30, 90)
+    } else {
+        0
+    };
+    cfg.chronotype = space.settings.chronotype;
+    cfg.start_from_minute = if cfg.sleep_enabled && cfg.sleep_start_min > cfg.sleep_end_min {
+        snapped_now.max(cfg.sleep_end_min.saturating_add(cfg.wake_buffer_min))
+    } else {
+        snapped_now
+    };
+    cfg.daily_energy_budget = space.settings.daily_energy_budget.clamp(1, 60);
     cfg.global_k_err = k_hat;
     cfg.sigma_err = sigma;
     cfg.only_overdue_and_today = true;
     Ok(cfg)
+}
+
+fn populate_project_windows(cfg: &mut SchedulerConfig, projects: &[ProjectDto]) {
+    for p in projects {
+        if let Some(ref sched) = p.schedule {
+            if let Some((start_min, end_min)) = active_project_window(sched, cfg.day_start_ts) {
+                cfg.project_windows.insert(p.id.clone(), (start_min, end_min));
+                cfg.project_titles.insert(p.id.clone(), p.title.clone());
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -71,8 +97,10 @@ pub fn generate_daily_schedule(
     let records = db.list_pomodoro_records()?;
     let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
     let tasks = db.list_schedulable_tasks()?;
+    let projects = db.list_projects()?;
     let mut cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
     cfg.account_balances = db.get_account_balances()?;
+    populate_project_windows(&mut cfg, &projects);
 
     let res = solve_daily_schedule(&tasks, &[], &graph, &cfg);
     db.replace_schedule_slots(&res.slots)?;
@@ -106,8 +134,10 @@ pub fn replan_on_drift(
     let records = db.list_pomodoro_records()?;
     let (k_hat, sigma) = calibrate_k_err(&records, 1.15, 3.0);
     let tasks = db.list_schedulable_tasks()?;
+    let projects = db.list_projects()?;
     let mut cfg = build_scheduler_config(&state, k_hat, sigma, now_minute, day_start_ts)?;
     cfg.account_balances = db.get_account_balances()?;
+    populate_project_windows(&mut cfg, &projects);
 
     let res = replan_remaining_day(&task_id, drift_minutes, &tasks, &existing, &graph, &cfg);
     db.replace_schedule_slots(&res.slots)?;

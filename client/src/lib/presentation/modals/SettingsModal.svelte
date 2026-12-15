@@ -107,7 +107,7 @@
       profileNickname: nickname,
       spaceName,
       currency,
-      dailyEnergyBudget: Number(energyBudget) || 12,
+      dailyEnergyBudget: Math.min(60, Math.max(1, Number(energyBudget) || 12)),
       accentColor,
       embeddingModel,
       embeddingApiKeys: embeddingKeys,
@@ -204,7 +204,7 @@
         <input
           type="number"
           min="1"
-          max="40"
+          max="60"
           bind:value={energyBudget}
           class="rounded-[10px] bg-[var(--bg-base)] border border-[var(--border-default)] px-3 py-2 text-sm font-mono-num text-[var(--text-primary)]"
         />

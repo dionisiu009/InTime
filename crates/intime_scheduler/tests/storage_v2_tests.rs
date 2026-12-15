@@ -969,3 +969,86 @@ fn test_wiki_mentions_semantic_edges_and_nfr_benchmarks() {
     assert!(suite.csp_rows.iter().all(|r| r.hard_collisions == 0));
     assert!(!suite.sqlite_rows.is_empty());
 }
+
+#[test]
+fn test_project_schedule_persistence_clear_and_oplog() {
+    use intime_core::ProjectSchedule;
+    use intime_scheduler::storage::projects::UpdateProjectInput;
+
+    let storage = LocalStorage::open_in_memory().unwrap();
+    let project = storage
+        .create_project(CreateProjectInput {
+            parent_project_id: None,
+            title: "Shift Project".into(),
+            icon: None,
+            color: None,
+            card_view_mode: None,
+        })
+        .unwrap();
+    assert!(project.schedule.is_none());
+
+    // 1. Deserialize UpdateProjectInput with cycle schedule and persist
+    let set_json = serde_json::json!({
+        "id": project.id,
+        "schedule": {
+            "mode": "cycle",
+            "workDays": 5,
+            "offDays": 2,
+            "anchorDate": "2026-04-06",
+            "startMin": 540,
+            "endMin": 1020
+        }
+    });
+    let set_input: UpdateProjectInput = serde_json::from_value(set_json).unwrap();
+    storage.update_project(set_input).unwrap();
+
+    let fetched = storage.get_project(&project.id).unwrap();
+    assert!(matches!(
+        fetched.schedule,
+        Some(ProjectSchedule::Cycle {
+            work_days: 5,
+            off_days: 2,
+            start_min: 540,
+            end_min: 1020,
+            ..
+        })
+    ));
+
+    // 2. Assert sync_oplog recorded UPDATE on projects with schedule_json
+    let oplog = storage.fetch_unsynced_oplog(50).unwrap();
+    assert!(
+        oplog.iter().any(|entry| {
+            entry.entity_table == "projects"
+                && entry.entity_id == project.id
+                && entry.op_type == "UPDATE"
+                && entry.payload_json.contains("schedule_json")
+        }),
+        "Expected projects UPDATE oplog entry containing schedule_json"
+    );
+
+    // 3. Omitting schedule field in JSON must preserve existing schedule
+    let rename_json = serde_json::json!({
+        "id": project.id,
+        "title": "Renamed Shift Project"
+    });
+    let rename_input: UpdateProjectInput = serde_json::from_value(rename_json).unwrap();
+    let renamed = storage.update_project(rename_input).unwrap();
+    assert_eq!(renamed.title, "Renamed Shift Project");
+    assert!(
+        renamed.schedule.is_some(),
+        "Omitting schedule must preserve existing project schedule"
+    );
+
+    // 4. Explicit `"schedule": null` in JSON must clear schedule_json in SQLite
+    let clear_json = serde_json::json!({
+        "id": project.id,
+        "schedule": null
+    });
+    let clear_input: UpdateProjectInput = serde_json::from_value(clear_json).unwrap();
+    let cleared = storage.update_project(clear_input).unwrap();
+    assert!(
+        cleared.schedule.is_none(),
+        "Explicit schedule: null must clear project schedule"
+    );
+    assert!(storage.get_project(&project.id).unwrap().schedule.is_none());
+}

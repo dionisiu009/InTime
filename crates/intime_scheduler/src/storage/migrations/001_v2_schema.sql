@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS projects (
     card_view_mode TEXT NOT NULL DEFAULT 'medium',
     show_details INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    schedule_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER
@@ -221,7 +222,8 @@ CREATE TABLE IF NOT EXISTS schedule_slots (
     buffer_after_minutes INTEGER NOT NULL DEFAULT 0,
     energy_kind TEXT NOT NULL DEFAULT 'neutral',
     energy_delta INTEGER NOT NULL DEFAULT 0,
-    project_id TEXT
+    project_id TEXT,
+    parent_object_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS graph_edges (

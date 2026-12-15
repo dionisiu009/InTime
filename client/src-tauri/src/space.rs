@@ -52,6 +52,13 @@ impl SpaceManager {
     pub fn save_settings(&mut self, mut next: SpaceSettings) -> Result<SpaceSettings, AppError> {
         next.space_id = self.settings.space_id.clone();
         next.space_path = self.space_dir.to_string_lossy().to_string();
+        next.daily_energy_budget = next.daily_energy_budget.clamp(1, 60);
+        next.morning_ritual_min = next.morning_ritual_min.clamp(15, 60);
+        next.evening_ritual_min = next.evening_ritual_min.clamp(30, 90);
+        next.sleep_start_min = next.sleep_start_min.min(1440);
+        next.sleep_end_min = next.sleep_end_min.min(1440);
+        next.default_sleep_start_min = next.default_sleep_start_min.min(1440);
+        next.default_sleep_end_min = next.default_sleep_end_min.min(1440);
         let settings_path = self.space_dir.join("settings.json");
         Self::write_settings_file(&settings_path, &next)?;
         self.settings = next.clone();

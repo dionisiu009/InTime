@@ -304,6 +304,15 @@ impl PinnedEntityType {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Chronotype {
+    Lark,
+    #[default]
+    Normal,
+    Owl,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub enum UnscheduledCode {
@@ -311,6 +320,7 @@ pub enum UnscheduledCode {
     InsufficientEnergy,
     DeadlineConflict,
     InsufficientBudget,
+    DeepWorkLimit,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -370,6 +380,22 @@ fn default_sync_server_url() -> String {
     "http://127.0.0.1:8787".to_string()
 }
 
+fn default_morning_ritual_min() -> u16 {
+    45
+}
+
+fn default_evening_ritual_min() -> u16 {
+    45
+}
+
+fn default_sleep_start_min() -> u16 {
+    23 * 60
+}
+
+fn default_sleep_end_min() -> u16 {
+    7 * 60
+}
+
 /// Local Space settings persisted in `<Space_Folder>/settings.json` (excluded from sync_oplog).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,6 +411,18 @@ pub struct SpaceSettings {
     pub daily_energy_budget: i32,
     pub sleep_start_min: u16,
     pub sleep_end_min: u16,
+    #[serde(default)]
+    pub chronotype: Chronotype,
+    #[serde(default = "default_morning_ritual_min")]
+    pub morning_ritual_min: u16,
+    #[serde(default = "default_evening_ritual_min")]
+    pub evening_ritual_min: u16,
+    #[serde(default = "default_sleep_start_min")]
+    pub default_sleep_start_min: u16,
+    #[serde(default = "default_sleep_end_min")]
+    pub default_sleep_end_min: u16,
+    #[serde(default)]
+    pub sleep_hidden_today: bool,
     pub server_endpoint_id: Option<String>,
     pub cache_limit_gb: u32,
     #[serde(default)]
@@ -409,6 +447,12 @@ impl Default for SpaceSettings {
             daily_energy_budget: 12,
             sleep_start_min: 23 * 60,
             sleep_end_min: 7 * 60,
+            chronotype: Chronotype::Normal,
+            morning_ritual_min: default_morning_ritual_min(),
+            evening_ritual_min: default_evening_ritual_min(),
+            default_sleep_start_min: default_sleep_start_min(),
+            default_sleep_end_min: default_sleep_end_min(),
+            sleep_hidden_today: false,
             server_endpoint_id: None,
             cache_limit_gb: 50,
             embedding_api_keys: Vec::new(),
@@ -435,6 +479,95 @@ pub struct TagDto {
     pub color: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekSchedule {
+    /// ISO weekdays 1 (Mon) .. 7 (Sun)
+    pub days: Vec<u8>,
+    pub start_min: u16,
+    pub end_min: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ProjectSchedule {
+    #[serde(rename_all = "camelCase")]
+    Weekly {
+        start_date: String,
+        weeks: Vec<WeekSchedule>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Cycle {
+        work_days: u8,
+        off_days: u8,
+        anchor_date: String,
+        start_min: u16,
+        end_min: u16,
+    },
+}
+
+/// Parses `YYYY-MM-DD` into days since Unix epoch (1970-01-01).
+pub fn parse_ymd_to_days(ymd: &str) -> Option<i64> {
+    let mut parts = ymd.trim().split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Evaluates whether `schedule` is active on the calendar date corresponding to `day_start_ts`,
+/// returning `Some((start_min, end_min))` when active.
+pub fn active_project_window(schedule: &ProjectSchedule, day_start_ts: i64) -> Option<(u16, u16)> {
+    // Shift by +12h so local-midnight timestamps in any timezone (UTC-11..UTC+12) map to the right date.
+    let target_day = (day_start_ts + 43_200).div_euclid(86_400);
+    match schedule {
+        ProjectSchedule::Weekly { start_date, weeks } => {
+            if weeks.is_empty() {
+                return None;
+            }
+            let start_day = parse_ymd_to_days(start_date)?;
+            let target_monday = target_day - (target_day + 3).rem_euclid(7);
+            let start_monday = start_day - (start_day + 3).rem_euclid(7);
+            let week_diff = (target_monday - start_monday).div_euclid(7);
+            let week_idx = week_diff.rem_euclid(weeks.len() as i64) as usize;
+            let week = &weeks[week_idx];
+            let iso_weekday = ((target_day + 3).rem_euclid(7) + 1) as u8;
+            if week.days.contains(&iso_weekday) && week.end_min > week.start_min {
+                Some((week.start_min.min(1440), week.end_min.min(1440)))
+            } else {
+                None
+            }
+        }
+        ProjectSchedule::Cycle {
+            work_days,
+            off_days,
+            anchor_date,
+            start_min,
+            end_min,
+        } => {
+            let period = (*work_days as i64) + (*off_days as i64);
+            if *work_days == 0 || period <= 0 || end_min <= start_min {
+                return None;
+            }
+            let anchor_day = parse_ymd_to_days(anchor_date)?;
+            let phase = (target_day - anchor_day).rem_euclid(period);
+            if phase < (*work_days as i64) {
+                Some(((*start_min).min(1440), (*end_min).min(1440)))
+            } else {
+                None
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDto {
@@ -447,6 +580,8 @@ pub struct ProjectDto {
     pub show_details: bool,
     pub sort_order: i32,
     pub item_count: i64,
+    #[serde(default)]
+    pub schedule: Option<ProjectSchedule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -706,6 +841,7 @@ pub enum SlotType {
     Lotus,
     Sleep,
     Buffer,
+    ProjectContainer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -722,6 +858,8 @@ pub struct ScheduleSlotDto {
     pub energy_kind: EnergyKind,
     pub energy_delta: i32,
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub parent_object_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

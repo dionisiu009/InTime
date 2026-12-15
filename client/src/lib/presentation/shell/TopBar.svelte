@@ -808,6 +808,17 @@
             <UI_ICONS.Pencil size={15} class="text-[var(--text-secondary)] shrink-0" />
             <span class="truncate">{i18n.t('nav.personalize')}</span>
           </button>
+          <button
+            type="button"
+            onclick={() => {
+              actionMenuOpen = false;
+              appStore.activeModal = { kind: 'project_schedule', projectId: activeProject.id };
+            }}
+            class="w-full flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--surface-popover-alt)]"
+          >
+            <UI_ICONS.Calendar size={15} class="text-[var(--accent)] shrink-0" />
+            <span class="truncate">{i18n.t('project_schedule.menu_item')}</span>
+          </button>
         {/if}
 
         {#if activeTab.target.kind === 'project' || activeTab.target.kind === 'tool'}
@@ -820,6 +831,20 @@
             <span class="truncate">{i18n.t('nav.pin')}</span>
           </button>
         {/if}
+
+        <div class="my-1.5 border-t border-[var(--border-default)]"></div>
+
+        <button
+          type="button"
+          onclick={() => {
+            actionMenuOpen = false;
+            appStore.activeModal = { kind: 'biorhythms' };
+          }}
+          class="w-full flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--surface-popover-alt)]"
+        >
+          <UI_ICONS.Moon size={15} class="text-[var(--accent)] shrink-0" />
+          <span class="truncate">{i18n.t('biorhythms.title')}</span>
+        </button>
 
         <button
           type="button"

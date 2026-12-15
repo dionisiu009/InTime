@@ -10,10 +10,10 @@
 
   let { onClose }: Props = $props();
 
-  const ENERGY_VALUES = Array.from({ length: 30 }, (_, i) => i + 1); // 1..30 (1 tick = 1 energy)
+  const ENERGY_VALUES = Array.from({ length: 60 }, (_, i) => i + 1); // 1..60 (1 tick = 1 energy)
 
   let selectedIdx = $state(
-    untrack(() => Math.min(29, Math.max(0, Math.round(appStore.settings.dailyEnergyBudget) - 1))),
+    untrack(() => Math.min(59, Math.max(0, Math.round(appStore.settings.dailyEnergyBudget) - 1))),
   );
   const currentEnergy = $derived(ENERGY_VALUES[selectedIdx] ?? 12);
 
@@ -67,7 +67,7 @@
       tabindex="0"
       aria-label={i18n.t('scheduler.energy_budget')}
       aria-valuemin={1}
-      aria-valuemax={30}
+      aria-valuemax={60}
       aria-valuenow={currentEnergy}
       class="relative h-14 w-full overflow-hidden select-none touch-none cursor-ew-resize"
       onpointerdown={(e) => {

@@ -20,6 +20,8 @@
   import ObjectDetailModal from '$lib/presentation/modals/ObjectDetailModal.svelte';
   import IconPickerModal from '$lib/presentation/modals/IconPickerModal.svelte';
   import SettingsModal from '$lib/presentation/modals/SettingsModal.svelte';
+  import BiorhythmsModal from '$lib/presentation/modals/BiorhythmsModal.svelte';
+  import ProjectScheduleModal from '$lib/presentation/modals/ProjectScheduleModal.svelte';
   import MultiProjectActionModal from '$lib/presentation/modals/MultiProjectActionModal.svelte';
   import CreateProjectModal from '$lib/presentation/modals/CreateProjectModal.svelte';
   import BudgetTxModal from '$lib/presentation/modals/BudgetTxModal.svelte';
@@ -90,6 +92,13 @@
     />
   {:else if appStore.activeModal?.kind === 'settings'}
     <SettingsModal />
+  {:else if appStore.activeModal?.kind === 'biorhythms'}
+    <BiorhythmsModal onClose={() => (appStore.activeModal = null)} />
+  {:else if appStore.activeModal?.kind === 'project_schedule'}
+    <ProjectScheduleModal
+      projectId={appStore.activeModal.projectId}
+      onClose={() => (appStore.activeModal = null)}
+    />
   {:else if appStore.activeModal?.kind === 'multi_project'}
     <MultiProjectActionModal
       action={appStore.activeModal.action}

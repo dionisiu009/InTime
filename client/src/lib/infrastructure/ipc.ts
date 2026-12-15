@@ -21,6 +21,7 @@ import type {
   ProjectDto,
   ProjectGravityDto,
   ProjectLinkEntry,
+  ProjectSchedule,
   ReminderInfo,
   ScheduleResultDto,
   ScheduleSlotDto,
@@ -126,6 +127,7 @@ export const ipc = {
     color?: string | null;
     cardViewMode?: CardViewMode;
     showDetails?: boolean;
+    schedule?: ProjectSchedule | null;
   }) => invokeCmd<ProjectDto>('update_project', { input }),
   deleteProject: (id: string) => invokeCmd<void>('delete_project', { id }),
   createProjectFromSelection: (

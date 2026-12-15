@@ -20,12 +20,21 @@ export type LinkStatus = 'active' | 'archived' | 'trashed';
 export type BudgetNodeKind = 'income' | 'account' | 'goal' | 'expense' | 'debt' | 'debt_in' | 'debt_out';
 export type BufferOperation = 'cut' | 'copy';
 export type PinnedEntityType = 'object' | 'object_type' | 'tool' | 'project' | 'tag' | 'collection';
+export type Chronotype = 'lark' | 'normal' | 'owl';
 export type UnscheduledCode =
   | 'InsufficientTime'
   | 'InsufficientEnergy'
   | 'DeadlineConflict'
-  | 'InsufficientBudget';
-export type SlotType = 'fixed_event' | 'habit' | 'task' | 'lotus' | 'sleep' | 'buffer';
+  | 'InsufficientBudget'
+  | 'DeepWorkLimit';
+export type SlotType =
+  | 'fixed_event'
+  | 'habit'
+  | 'task'
+  | 'lotus'
+  | 'sleep'
+  | 'buffer'
+  | 'project_container';
 
 export type AppErrorCode =
   | 'NotFound'
@@ -52,6 +61,12 @@ export interface SpaceSettings {
   dailyEnergyBudget: number;
   sleepStartMin: number;
   sleepEndMin: number;
+  chronotype: Chronotype;
+  morningRitualMin: number;
+  eveningRitualMin: number;
+  defaultSleepStartMin: number;
+  defaultSleepEndMin: number;
+  sleepHiddenToday: boolean;
   serverEndpointId: string | null;
   cacheLimitGb: number;
   embeddingApiKeys?: string[];
@@ -72,6 +87,27 @@ export interface TagDto {
   color: string | null;
 }
 
+export interface WeekSchedule {
+  days: number[]; // ISO weekdays 1 (Mon) .. 7 (Sun)
+  startMin: number;
+  endMin: number;
+}
+
+export type ProjectSchedule =
+  | {
+      mode: 'weekly';
+      startDate: string;
+      weeks: WeekSchedule[];
+    }
+  | {
+      mode: 'cycle';
+      workDays: number;
+      offDays: number;
+      anchorDate: string;
+      startMin: number;
+      endMin: number;
+    };
+
 export interface ProjectDto {
   id: string;
   parentProjectId: string | null;
@@ -82,6 +118,7 @@ export interface ProjectDto {
   showDetails: boolean;
   sortOrder: number;
   itemCount: number;
+  schedule?: ProjectSchedule | null;
 }
 
 export interface TaskExtDto {
@@ -343,6 +380,7 @@ export interface ScheduleSlotDto {
   energyKind: EnergyKind;
   energyDelta: number;
   projectId: string | null;
+  parentObjectId?: string | null;
 }
 
 export interface EnergyCurvePoint {

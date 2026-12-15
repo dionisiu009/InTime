@@ -5,20 +5,12 @@ use intime_core::{
     TrashedOrArchivedEntry,
 };
 use rusqlite::{params, OptionalExtension};
-use serde::{Deserialize, Deserializer};
-
-fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
-}
+use serde::Deserialize;
 
 use crate::graph::{EdgeRelation, KnowledgeGraph};
 use crate::scheduler::energy::calculate_energy_delta;
 
-use super::{map_sql_err, new_uuid, now_unix_ts, LocalStorage};
+use super::{deserialize_double_option, map_sql_err, new_uuid, now_unix_ts, LocalStorage};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

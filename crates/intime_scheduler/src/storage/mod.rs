@@ -9,7 +9,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use intime_core::{AppError, AppErrorCode};
 use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub(crate) fn deserialize_double_option<'de, T, D>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
 
 const INIT_SQL: &str = include_str!("migrations/001_v2_schema.sql");
 
@@ -69,6 +79,35 @@ impl LocalStorage {
         );
         let _ = conn.execute(
             "ALTER TABLE projects ADD COLUMN budget_pinned INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE projects ADD COLUMN schedule_json TEXT",
+            [],
+        );
+        conn.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS trg_projects_oplog_update AFTER UPDATE ON projects
+             BEGIN
+                 INSERT INTO sync_oplog(hlc_ts, entity_table, entity_id, op_type, payload_json, is_synced)
+                 VALUES (
+                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now') || '#0002',
+                     'projects',
+                     NEW.id,
+                     'UPDATE',
+                     json_object(
+                         'title', NEW.title,
+                         'parent_project_id', NEW.parent_project_id,
+                         'schedule_json', NEW.schedule_json,
+                         'updated_at', NEW.updated_at,
+                         'deleted_at', NEW.deleted_at
+                     ),
+                     0
+                 );
+             END;",
+        )
+        .map_err(map_sql_err)?;
+        let _ = conn.execute(
+            "ALTER TABLE schedule_slots ADD COLUMN parent_object_id TEXT",
             [],
         );
         let _ = conn.execute(

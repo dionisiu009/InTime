@@ -24,6 +24,7 @@ pub struct SchedulableTask {
     pub energy_kind: EnergyKind,
     pub energy_value: Option<i32>,
     pub project_id: Option<String>,
+    pub parent_object_id: Option<String>,
     pub tag_ids: Vec<String>,
     pub linked_expenses: Vec<TaskCashflow>,
     pub linked_incomes: Vec<TaskCashflow>,
@@ -85,6 +86,7 @@ pub struct FixedObstacle {
     pub energy_kind: EnergyKind,
     pub energy_delta: i32,
     pub project_id: Option<String>,
+    pub parent_object_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -220,24 +222,20 @@ pub fn partition_and_score(
                     energy_kind: task.energy_kind,
                     energy_delta: delta_e,
                     project_id: task.project_id.clone(),
+                    parent_object_id: task.parent_object_id.clone(),
                 });
             }
             FilterBucket::CspCandidate => {
                 let base_dur = task.duration_min.unwrap_or(30).max(5);
-                // Apply Pomodoro K_err scaling if we have a custom duration; default 30m stays clean if untouched
-                let (adj_dur, buf_min) = if task.duration_min.is_some() {
-                    let scaled = ((base_dur as f64) * k_hat_err).round() as u32;
-                    let rounded = ((scaled.max(5) + 4) / 5) * 5;
-                    let raw_buf = ((base_dur as f64) * sigma_err.min(0.5)).round() as u16;
-                    let buf = if raw_buf == 0 {
-                        0
-                    } else {
-                        ((raw_buf + 4) / 5) * 5
-                    };
-                    (rounded, buf)
+                // Explicitly chosen duration maps directly to the timeline slot (rounded to 5-min quanta)
+                // without Pomodoro k_err distortion. Buffers are computed deterministically from E in csp.rs.
+                let _ = (k_hat_err, sigma_err);
+                let adj_dur = if task.duration_min.is_some() {
+                    ((base_dur.max(5) + 4) / 5) * 5
                 } else {
-                    (30, 0)
+                    30
                 };
+                let buf_min = 0u16;
 
                 let (mag_e, delta_e) = if adj_dur == base_dur {
                     if let Some(stored_e) = task.energy_value {

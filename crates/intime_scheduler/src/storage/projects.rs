@@ -1,8 +1,8 @@
-use intime_core::{AppError, AppErrorCode, CardViewMode, ProjectDto};
+use intime_core::{AppError, AppErrorCode, CardViewMode, ProjectDto, ProjectSchedule};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 
-use super::{map_sql_err, new_uuid, now_unix_ts, LocalStorage};
+use super::{deserialize_double_option, map_sql_err, new_uuid, now_unix_ts, LocalStorage};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,10 +19,18 @@ pub struct CreateProjectInput {
 pub struct UpdateProjectInput {
     pub id: String,
     pub title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub color: Option<Option<String>>,
     pub card_view_mode: Option<CardViewMode>,
     pub show_details: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub schedule: Option<Option<ProjectSchedule>>,
+}
+
+fn parse_schedule_json(raw: Option<String>) -> Option<ProjectSchedule> {
+    raw.and_then(|s| serde_json::from_str::<ProjectSchedule>(&s).ok())
 }
 
 impl LocalStorage {
@@ -36,7 +44,8 @@ impl LocalStorage {
                          JOIN objects o ON o.id = po.object_id
                          WHERE po.project_id = p.id
                            AND po.link_status = 'active'
-                           AND o.deleted_at IS NULL) AS item_count
+                           AND o.deleted_at IS NULL) AS item_count,
+                        p.schedule_json
                  FROM projects p
                  WHERE p.deleted_at IS NULL
                  ORDER BY p.sort_order ASC, p.created_at ASC",
@@ -46,6 +55,7 @@ impl LocalStorage {
         let rows = stmt
             .query_map([], |row| {
                 let mode_str: String = row.get(5)?;
+                let schedule_raw: Option<String> = row.get(9)?;
                 Ok(ProjectDto {
                     id: row.get(0)?,
                     parent_project_id: row.get(1)?,
@@ -56,6 +66,7 @@ impl LocalStorage {
                     show_details: row.get::<_, i32>(6)? != 0,
                     sort_order: row.get(7)?,
                     item_count: row.get(8)?,
+                    schedule: parse_schedule_json(schedule_raw),
                 })
             })
             .map_err(map_sql_err)?;
@@ -73,7 +84,8 @@ impl LocalStorage {
                          JOIN objects o ON o.id = po.object_id
                          WHERE po.project_id = p.id
                            AND po.link_status = 'active'
-                           AND o.deleted_at IS NULL) AS item_count
+                           AND o.deleted_at IS NULL) AS item_count,
+                        p.schedule_json
                  FROM projects p
                  WHERE p.id = ?1 AND p.deleted_at IS NULL",
             )
@@ -81,6 +93,7 @@ impl LocalStorage {
 
         stmt.query_row(params![id], |row| {
             let mode_str: String = row.get(5)?;
+            let schedule_raw: Option<String> = row.get(9)?;
             Ok(ProjectDto {
                 id: row.get(0)?,
                 parent_project_id: row.get(1)?,
@@ -91,6 +104,7 @@ impl LocalStorage {
                 show_details: row.get::<_, i32>(6)? != 0,
                 sort_order: row.get(7)?,
                 item_count: row.get(8)?,
+                schedule: parse_schedule_json(schedule_raw),
             })
         })
         .optional()
@@ -152,18 +166,27 @@ impl LocalStorage {
         let new_color = input.color.unwrap_or(existing.color);
         let new_mode = input.card_view_mode.unwrap_or(existing.card_view_mode);
         let new_show = input.show_details.unwrap_or(existing.show_details);
+        let new_schedule = input.schedule.unwrap_or(existing.schedule);
+        let schedule_json = new_schedule
+            .as_ref()
+            .map(|s| {
+                serde_json::to_string(s)
+                    .map_err(|e| AppError::with_details(AppErrorCode::SerializationError, e.to_string()))
+            })
+            .transpose()?;
 
         self.conn
             .execute(
                 "UPDATE projects
-                 SET title = ?1, icon = ?2, color = ?3, card_view_mode = ?4, show_details = ?5, updated_at = ?6
-                 WHERE id = ?7",
+                 SET title = ?1, icon = ?2, color = ?3, card_view_mode = ?4, show_details = ?5, schedule_json = ?6, updated_at = ?7
+                 WHERE id = ?8",
                 params![
                     new_title,
                     new_icon,
                     new_color,
                     new_mode.as_str(),
                     new_show as i32,
+                    schedule_json,
                     now,
                     input.id,
                 ],

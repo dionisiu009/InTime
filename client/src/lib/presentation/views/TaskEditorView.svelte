@@ -25,7 +25,6 @@
   import NoteRichEditor from '$lib/presentation/common/NoteRichEditor.svelte';
   import ObjectRelationsSection from '$lib/presentation/common/ObjectRelationsSection.svelte';
   import ProjectPickerDropdown from '$lib/presentation/common/ProjectPickerDropdown.svelte';
-  import TomatoIcon from '$lib/presentation/common/TomatoIcon.svelte';
   import DurationEnergyModal, {
     type DurationEnergyResult,
   } from '$lib/presentation/modals/DurationEnergyModal.svelte';
@@ -229,20 +228,6 @@
       return task.task.durationMin;
     }
     return typeof task?.metadata?.durationMin === 'number' ? task.metadata.durationMin : null;
-  });
-
-  const pomoMeta = $derived.by(() => {
-    const m = task?.metadata ?? {};
-    return {
-      mode: m.timerMode === 'stopwatch' ? ('stopwatch' as const) : ('pomodoro' as const),
-      pomoCount: typeof m.pomoCount === 'number' ? m.pomoCount : 1,
-      pomoCompleted: typeof m.pomoCompleted === 'number' ? m.pomoCompleted : 0,
-      pomoLenMin: typeof m.pomoLenMin === 'number' ? m.pomoLenMin : 25,
-      shortBreakMin: typeof m.shortBreakMin === 'number' ? m.shortBreakMin : 5,
-      shortBreakEvery: typeof m.shortBreakEvery === 'number' ? m.shortBreakEvery : 1,
-      longBreakMin: typeof m.longBreakMin === 'number' ? m.longBreakMin : 15,
-      longBreakEvery: typeof m.longBreakEvery === 'number' ? m.longBreakEvery : 4,
-    };
   });
 
   const energyKind = $derived.by<EnergyKind>(() => {
@@ -537,15 +522,6 @@
       durationMin: res.durationMin,
       energyKind: res.energyKind,
       energyValue: res.energyValue,
-      timerMode: res.mode,
-      pomoCount: res.pomoCount,
-      pomoLenMin: res.pomoLenMin,
-      shortBreakMin: res.shortBreakMin,
-      shortBreakEvery: res.shortBreakEvery,
-      longBreakMin: res.longBreakMin,
-      longBreakEvery: res.longBreakEvery,
-      pomodoroSessions:
-        res.mode === 'pomodoro' ? `${pomoMeta.pomoCompleted}/${res.pomoCount}` : undefined,
     };
     const nextProgress = computeTaskProgress({
       subtasksDone: subtaskStats.done,
@@ -1244,25 +1220,13 @@
             ? 'text-[var(--text-primary)] group-hover:text-[var(--accent)]'
             : 'text-[var(--text-secondary)] group-hover:text-[var(--accent)]'}"
         >
-          {#if isReadingObject}
-            <UI_ICONS.Timer size={15} />
-          {:else if pomoMeta.mode === 'pomodoro'}
-            <TomatoIcon size={15} />
-          {:else}
-            <UI_ICONS.Timer size={15} />
-          {/if}
+          <UI_ICONS.Timer size={15} />
           {#if effectiveDurationMin}
             <span class="font-mono-num inline-flex items-center gap-1.5">
-              {#if task.type === 'task' && pomoMeta.mode === 'pomodoro'}
-                <span>{pomoMeta.pomoCompleted}/{pomoMeta.pomoCount}</span>
-                <span>·</span>
-                <span>{formatDurationShort(effectiveDurationMin)}</span>
-              {:else}
-                <span>{formatDurationShort(effectiveDurationMin)}</span>
-              {/if}
+              <span>{formatDurationShort(effectiveDurationMin)}</span>
             </span>
           {:else}
-            <span>{isReadingObject ? i18n.t('editor.reading_time') : i18n.t('task_editor.pomo')}</span>
+            <span>{isReadingObject ? i18n.t('editor.reading_time') : i18n.t('duration_modal.mode_stopwatch')}</span>
           {/if}
         </span>
 
@@ -1780,14 +1744,7 @@
 
 {#if showDurationModal && task}
   <DurationEnergyModal
-    initialMode={pomoMeta.mode}
-    initialDurationMin={effectiveDurationMin ?? 25}
-    initialPomoCount={pomoMeta.pomoCount}
-    initialPomoLenMin={pomoMeta.pomoLenMin}
-    initialShortBreakMin={pomoMeta.shortBreakMin}
-    initialShortBreakEvery={pomoMeta.shortBreakEvery}
-    initialLongBreakMin={pomoMeta.longBreakMin}
-    initialLongBreakEvery={pomoMeta.longBreakEvery}
+    initialDurationMin={effectiveDurationMin ?? 30}
     initialEnergyKind={energyKind}
     onChange={(res) => void saveDurationEnergy(res, false)}
     onApply={(res) => void saveDurationEnergy(res, true)}

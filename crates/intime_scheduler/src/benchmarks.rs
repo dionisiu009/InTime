@@ -57,6 +57,7 @@ fn build_synthetic_tasks(count: usize, day_start: i64) -> (Vec<SchedulableTask>,
             energy_kind: ek,
             energy_value: None,
             project_id: Some(format!("proj-{}", i % 4)),
+            parent_object_id: None,
             tag_ids: vec![format!("tag-{}", i % 3)],
             linked_expenses: Vec::new(),
             linked_incomes: Vec::new(),
@@ -131,8 +132,9 @@ pub fn run_csp_benchmarks() -> Vec<CspBenchmarkRowDto> {
                     }
                 }
             }
+            let evening_min = cfg.effective_evening_start_min();
             for pt in &res.energy_curve {
-                if pt.minute < 17 * 60 {
+                if pt.minute < evening_min {
                     min_day_energy = min_day_energy.min(pt.energy);
                 } else {
                     min_evening_energy = min_evening_energy.min(pt.energy);

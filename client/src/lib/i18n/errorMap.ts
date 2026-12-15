@@ -19,6 +19,7 @@ const UNSCHEDULED_KEYS: Record<UnscheduledCode, string> = {
   InsufficientEnergy: 'scheduler.reason.insufficient_energy',
   DeadlineConflict: 'scheduler.reason.deadline_conflict',
   InsufficientBudget: 'scheduler.reason.insufficient_budget',
+  DeepWorkLimit: 'scheduler.reason.deep_work_limit',
 };
 
 export function mapErrorToI18nKey(err: unknown): string {

@@ -16,6 +16,8 @@ export type ActiveModal =
   | { kind: 'create_project'; parentProjectId?: string | null; fromSelection?: boolean }
   | { kind: 'icon_picker'; target: 'project' | 'object'; targetId: string; currentIcon: string | null; currentColor: string | null; currentTitle?: string }
   | { kind: 'settings' }
+  | { kind: 'biorhythms' }
+  | { kind: 'project_schedule'; projectId: string }
   | { kind: 'multi_project'; action: 'archive' | 'trash'; objectIds: string[]; defaultProjectId: string | null };
 
 class AppStore {
@@ -31,6 +33,12 @@ class AppStore {
     dailyEnergyBudget: 12,
     sleepStartMin: 23 * 60,
     sleepEndMin: 7 * 60,
+    chronotype: 'normal',
+    morningRitualMin: 45,
+    eveningRitualMin: 45,
+    defaultSleepStartMin: 23 * 60,
+    defaultSleepEndMin: 7 * 60,
+    sleepHiddenToday: false,
     serverEndpointId: null,
     cacheLimitGb: 50,
     embeddingApiKeys: [],

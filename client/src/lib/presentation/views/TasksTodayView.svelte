@@ -114,7 +114,7 @@
     if (!res) return null;
 
     const activeSlots = res.slots
-      .filter((s) => s.slotType !== 'sleep')
+      .filter((s) => s.slotType !== 'sleep' && s.slotType !== 'project_container')
       .sort((a, b) => a.startMinute - b.startMinute || a.endMinute - b.endMinute);
     if (activeSlots.length === 0) return null;
 
