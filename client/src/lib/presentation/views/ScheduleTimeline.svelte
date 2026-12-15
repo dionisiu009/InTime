@@ -189,16 +189,9 @@
           const pVisStart = Math.max(pTimes.start, originMin);
           const cVisStart = Math.max(times.start, originMin);
           const diffPx = (cVisStart - pVisStart) * PX_PER_MIN;
-          if (diffPx < 22) {
+          if (diffPx >= 0 && diffPx < 22) {
             headerClearancePx = Math.max(0, 22 - diffPx);
           }
-        }
-      } else if (inProject && proj) {
-        const pVisStart = Math.max(proj.startMinute, originMin);
-        const cVisStart = Math.max(times.start, originMin);
-        const diffPx = (cVisStart - pVisStart) * PX_PER_MIN;
-        if (diffPx < 22) {
-          headerClearancePx = Math.max(0, 22 - diffPx);
         }
       }
 
@@ -238,22 +231,150 @@
     return { placements, clusters: base.clusters };
   });
 
+  type MinuteInterval = { start: number; end: number };
+
+  function subtractIntervals(base: MinuteInterval, cutters: MinuteInterval[]): MinuteInterval[] {
+    let pieces: MinuteInterval[] = [{ start: base.start, end: base.end }];
+    for (const cut of cutters) {
+      if (cut.end <= base.start || cut.start >= base.end) continue;
+      const next: MinuteInterval[] = [];
+      for (const p of pieces) {
+        if (cut.end <= p.start || cut.start >= p.end) {
+          next.push(p);
+        } else {
+          if (cut.start > p.start) next.push({ start: p.start, end: cut.start });
+          if (cut.end < p.end) next.push({ start: cut.end, end: p.end });
+        }
+      }
+      pieces = next;
+      if (pieces.length === 0) break;
+    }
+    return pieces;
+  }
+
+  function computeProjectLabelPlacement(
+    visStart: number,
+    visEnd: number,
+    heightPx: number,
+  ): { topPx: number; occluded: boolean } {
+    const LABEL_HEIGHT_PX = 22;
+    const LABEL_PAD_PX = 4;
+    const occludedPx: MinuteInterval[] = [];
+    for (const s of nonSleepSlots) {
+      const t = effectiveTimes(s);
+      if (t.end <= visStart || t.start >= visEnd) continue;
+      const cardVisStart = Math.max(t.start, originMin);
+      const cardVisEnd = Math.min(t.end, endMin);
+      if (cardVisEnd <= cardVisStart) continue;
+      const rawTop = (cardVisStart - visStart) * PX_PER_MIN;
+      const rawBottom = (cardVisEnd - visStart) * PX_PER_MIN;
+      const cardBottom = Math.max(rawTop + 24, rawBottom);
+      const clippedTop = Math.max(0, rawTop);
+      const clippedBottom = Math.min(heightPx, cardBottom);
+      if (clippedBottom > clippedTop) {
+        occludedPx.push({ start: clippedTop, end: clippedBottom });
+      }
+    }
+    const free = subtractIntervals({ start: 0, end: heightPx }, occludedPx);
+    for (const piece of free) {
+      const needed = piece.start === 0 ? LABEL_HEIGHT_PX : LABEL_HEIGHT_PX + LABEL_PAD_PX;
+      if (piece.end - piece.start >= needed) {
+        return {
+          topPx: piece.start === 0 ? 4 : piece.start + LABEL_PAD_PX,
+          occluded: false,
+        };
+      }
+    }
+    return { topPx: 4, occluded: true };
+  }
+
   const realGaps = $derived.by(() => {
     const ordered = layout.clusters;
-    const gaps: Array<{ id: string; start: number; end: number; durMin: number }> = [];
+    const gaps: Array<{ id: string; start: number; end: number; durMin: number; color?: string }> = [];
+
+    const busyIntervals: MinuteInterval[] = [];
+    for (const c of ordered) {
+      const s = Math.max(c.start, originMin);
+      const e = Math.min(c.end, endMin);
+      if (e > s) busyIntervals.push({ start: s, end: e });
+    }
+    if (!sleepHiddenToday) {
+      const mrStart = wakeMin;
+      const mrRawEnd = mrStart + morningRitualMin;
+      const mrParts =
+        mrRawEnd <= 1440
+          ? [{ start: mrStart, end: mrRawEnd }]
+          : [
+              { start: mrStart, end: 1440 },
+              { start: 0, end: mrRawEnd - 1440 },
+            ];
+      for (const part of mrParts) {
+        const s = Math.max(part.start, originMin);
+        const e = Math.min(part.end, endMin);
+        if (e > s) busyIntervals.push({ start: s, end: e });
+      }
+
+      const erEnd = effectiveBedtimeEnd;
+      const erRawStart = erEnd - eveningRitualMin;
+      const erParts =
+        erRawStart >= 0
+          ? [{ start: erRawStart, end: erEnd }]
+          : [
+              { start: 1440 + erRawStart, end: 1440 },
+              { start: 0, end: erEnd },
+            ];
+      for (const part of erParts) {
+        const s = Math.max(part.start, originMin);
+        const e = Math.min(part.end, endMin);
+        if (e > s) busyIntervals.push({ start: s, end: e });
+      }
+    }
+
+    const projRects = activeProjectContainers
+      .map((proj) => ({
+        proj,
+        start: Math.max(proj.startMinute, originMin),
+        end: Math.min(proj.endMinute, endMin),
+      }))
+      .filter((r) => r.end > r.start);
+
+    const claimedByProject: MinuteInterval[] = [];
+    for (const pr of projRects) {
+      const cutters = [...busyIntervals, ...claimedByProject];
+      const freePieces = subtractIntervals({ start: pr.start, end: pr.end }, cutters);
+      for (const piece of freePieces) {
+        const durMin = piece.end - piece.start;
+        if (durMin >= 10) {
+          gaps.push({
+            id: `projgap-${pr.proj.projectId}-${piece.start}-${piece.end}`,
+            start: piece.start,
+            end: piece.end,
+            durMin,
+            color: pr.proj.color,
+          });
+          claimedByProject.push(piece);
+        }
+      }
+    }
+
+    const projIntervals: MinuteInterval[] = projRects.map((r) => ({ start: r.start, end: r.end }));
     for (let i = 0; i < ordered.length - 1; i++) {
       const prev = ordered[i];
       const next = ordered[i + 1];
       const gStart = Math.max(prev.end, originMin);
       const gEnd = Math.min(next.start, endMin);
-      const gapMin = gEnd - gStart;
-      if (gapMin >= 10) {
-        gaps.push({
-          id: `${prev.id}__${next.id}`,
-          start: gStart,
-          end: gEnd,
-          durMin: gapMin,
-        });
+      if (gEnd <= gStart) continue;
+      const extPieces = subtractIntervals({ start: gStart, end: gEnd }, projIntervals);
+      for (const piece of extPieces) {
+        const gapMin = piece.end - piece.start;
+        if (gapMin >= 10) {
+          gaps.push({
+            id: `${prev.id}__${next.id}__${piece.start}`,
+            start: piece.start,
+            end: piece.end,
+            durMin: gapMin,
+          });
+        }
       }
     }
     return gaps;
@@ -835,7 +956,7 @@
     {/if}
   {/each}
 
-  <!-- Project Containers rendered behind task blocks -->
+  <!-- Project Containers background tint behind task blocks -->
   <div class="absolute top-0 bottom-0 left-12 right-9 pointer-events-none">
     {#each activeProjectContainers as proj (proj.id)}
       {@const visStart = Math.max(proj.startMinute, originMin)}
@@ -844,16 +965,9 @@
         {@const topPx = (visStart - originMin) * PX_PER_MIN}
         {@const heightPx = Math.max(24, (visEnd - visStart) * PX_PER_MIN)}
         <div
-          class="absolute left-0 right-0 rounded-[14px] px-2.5 py-1 pointer-events-none z-[5]"
-          style="top: {topPx}px; height: {heightPx}px; background-color: color-mix(in srgb, {proj.color} 6%, transparent); border: 1px dashed color-mix(in srgb, {proj.color} 38%, transparent);"
-        >
-          <div class="flex items-center justify-between gap-2 text-[10.5px] font-medium" style="color: color-mix(in srgb, {proj.color} 85%, #FFFFFF);">
-            <span class="truncate">{proj.title}</span>
-            <span class="font-mono-num shrink-0 opacity-80">
-              {fmtTime(proj.startMinute)}–{fmtTime(proj.endMinute)}
-            </span>
-          </div>
-        </div>
+          class="absolute left-0 right-0 rounded-[14px] pointer-events-none z-[5]"
+          style="top: {topPx}px; height: {heightPx}px; background-color: color-mix(in srgb, {proj.color} 5%, transparent);"
+        ></div>
       {/if}
     {/each}
   </div>
@@ -1084,8 +1198,40 @@
     {/each}
   </div>
 
+  <!-- Project Containers foreground translucent overlay + dashed border + smart non-occluded label -->
+  <div class="absolute top-0 bottom-0 left-12 right-9 pointer-events-none">
+    {#each activeProjectContainers as proj (proj.id)}
+      {@const visStart = Math.max(proj.startMinute, originMin)}
+      {@const visEnd = Math.min(proj.endMinute, endMin)}
+      {#if visEnd > visStart}
+        {@const topPx = (visStart - originMin) * PX_PER_MIN}
+        {@const heightPx = Math.max(24, (visEnd - visStart) * PX_PER_MIN)}
+        {@const labelPos = computeProjectLabelPlacement(visStart, visEnd, heightPx)}
+        <div
+          class="absolute left-0 right-0 rounded-[14px] pointer-events-none z-[16]"
+          style="top: {topPx}px; height: {heightPx}px; background-color: color-mix(in srgb, {proj.color} 4%, transparent); border: 1px dashed color-mix(in srgb, {proj.color} 52%, transparent);"
+        >
+          <div
+            class="absolute left-2.5 right-2.5 flex items-center justify-between gap-2 text-[10.5px] font-medium {animateLayout
+              ? 'transition-[top] duration-200 ease-out'
+              : 'transition-none'} {labelPos.occluded
+              ? 'bg-[#121212]/75 rounded-[6px] px-1.5 py-0.5 backdrop-blur-[2px]'
+              : ''}"
+            style="top: {labelPos.topPx}px; color: color-mix(in srgb, {proj.color} 88%, #FFFFFF); opacity: 0.92;"
+          >
+            <span class="truncate">{proj.title}</span>
+            <span class="font-mono-num shrink-0 opacity-80">
+              {fmtTime(proj.startMinute)}–{fmtTime(proj.endMinute)}
+            </span>
+          </div>
+        </div>
+      {/if}
+    {/each}
+  </div>
+
   <!-- Real inter-block gaps rendered vertically (digits-only) in narrow right gutter -->
   {#each realGaps as gap (gap.id)}
+    {@const gapColor = gap.color ? `color-mix(in srgb, ${gap.color} 80%, #8E8E93)` : undefined}
     <div
       class="absolute right-0 w-8 flex items-center justify-center pointer-events-none {animateLayout
         ? 'transition-[top,height] duration-200 ease-out'
@@ -1093,9 +1239,12 @@
       style="top: {(gap.start - originMin) * PX_PER_MIN}px; height: {gap.durMin * PX_PER_MIN}px;"
     >
       {#if gap.durMin >= 15}
-        {@render verticalDuration(gap.durMin, 'text-[#6E6E73]')}
+        {@render verticalDuration(gap.durMin, gapColor ? '' : 'text-[#6E6E73]', gapColor)}
       {:else}
-        <span class="font-mono-num text-[9px] text-[#6E6E73] leading-none">
+        <span
+          class="font-mono-num text-[9px] leading-none {gapColor ? '' : 'text-[#6E6E73]'}"
+          style={gapColor ? `color: ${gapColor};` : undefined}
+        >
           {gap.durMin}
         </span>
       {/if}

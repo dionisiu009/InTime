@@ -369,7 +369,7 @@
   <!-- Tiptap Editor Mount -->
   <div
     bind:this={editorHostEl}
-    class="rounded-[12px] bg-[#060607] border border-[#1E1E22] focus-within:border-[var(--accent)]/60 px-3.5 py-3 transition-colors"
+    class="bg-transparent py-1"
   ></div>
 
   <p class="text-[11px] text-[#666] px-1">
